@@ -33,6 +33,8 @@ interface Props {
   initialDivisionFilter?: string;
 }
 
+import { isOwnerBankStat } from "@/lib/owner-bank-stats";
+
 const FORMULA_LABELS = {
   sum: "Daily total",
   average: "Daily average",
@@ -428,7 +430,7 @@ export function StatsWorkspace({
                                 ? "Auto-synced"
                                 : overridden
                                   ? "Manual override"
-                                  : FORMULA_LABELS[item.stat.weekly_formula]}
+                                  : isOwnerBankStat(item.stat.id, weekStart) ? "Bank snapshot" : FORMULA_LABELS[item.stat.weekly_formula]}
                             </Badge>
                           </div>
                         </CardHeader>

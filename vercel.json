@@ -1,6 +1,10 @@
 {
   "crons": [
     {
+      "path": "/api/cron/owner-bank-stats",
+      "schedule": "45 22 * * 5"
+    },
+    {
       "path": "/api/cron/financial-balances",
       "schedule": "0 13 * * *"
     }

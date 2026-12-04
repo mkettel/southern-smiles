@@ -100,11 +100,13 @@ export async function syncFinancialConnection({
   connectionId,
   practiceId,
   actorId,
+  refreshBalances = false,
 }: {
   supabase: AdminClient;
   connectionId: string;
   practiceId: string;
   actorId: string | null;
+  refreshBalances?: boolean;
 }): Promise<{
   accountCount: number;
   totalDebtCents: number;
@@ -126,9 +128,9 @@ export async function syncFinancialConnection({
   const syncedAt = new Date().toISOString();
 
   try {
-    const accountsResponse = await getPlaidClient().accountsGet({
-      access_token: accessToken,
-    });
+    const accountsResponse = refreshBalances
+      ? await getPlaidClient().accountsBalanceGet({ access_token: accessToken })
+      : await getPlaidClient().accountsGet({ access_token: accessToken });
     const creditLiabilities = await getCreditLiabilities(accessToken);
     const returnedAccounts = accountsResponse.data.accounts;
 

@@ -7,6 +7,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentPracticeId } from "@/lib/practice";
 import { getCurrentWeekStart } from "@/lib/constants";
 import { calculateCondition } from "@/lib/conditions";
+import { isOwnerBankStat } from "@/lib/owner-bank-stats";
 import { weeklyStatValueError } from "@/lib/stat-value-validation";
 import { isBillsManagedStat } from "@/lib/bills";
 import {
@@ -520,6 +521,13 @@ export async function resetWeeklyOverride(statId: string, weekStart: string) {
   const { user, stat, supabase } = access;
   const practiceId = await getCurrentPracticeId(supabase);
   const admin = createAdminClient();
+  if (isOwnerBankStat(statId, weekStart)) {
+    const { error } = await admin.rpc("reset_owner_bank_override", { p_stat: statId, p_week: weekStart, p_actor: user.id });
+    if (error) return { error: error.message };
+    revalidatePath("/stats");
+    revalidatePath("/dashboard");
+    return { success: true };
+  }
   await admin.from("stat_entries").update({ is_manual_override: false }).eq("stat_id", statId).eq("week_start", weekStart);
   await syncWeekly(stat, weekStart, user.id, practiceId);
   await refreshSumOfWeeklyTotalDependents(

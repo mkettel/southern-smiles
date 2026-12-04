@@ -32,6 +32,7 @@ export default async function DashboardPage({
         </div>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
           <WeekSelector currentWeek={weekStart} />
+          <Link href="/office-tv" className="rounded-lg border px-3 py-2 text-sm">TV view</Link>
           {isAdmin && (
             <div className="flex items-center gap-2">
               <Link

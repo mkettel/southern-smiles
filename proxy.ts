@@ -6,6 +6,8 @@ export default async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
   if (
+    request.nextUrl.pathname === "/api/office-tv" ||
+    request.nextUrl.pathname === "/office-display" ||
     request.nextUrl.pathname.startsWith("/api/webhooks/") ||
     request.nextUrl.pathname.startsWith("/api/cron/")
   ) {

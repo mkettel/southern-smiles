@@ -11,7 +11,13 @@ import type { DashboardStat } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 interface MiniStatCardProps {
-  data: DashboardStat;
+  data: Pick<DashboardStat, "sparklineData" | "overallAuto"> & {
+    stat: Pick<DashboardStat["stat"], "id" | "name" | "stat_type" | "good_direction" | "overall_condition">;
+    division: Pick<DashboardStat["division"], "color">;
+    currentEntry: Pick<NonNullable<DashboardStat["currentEntry"]>, "value" | "previous_value" | "final_condition" | "auto_condition"> | null;
+    previousEntry: Pick<NonNullable<DashboardStat["previousEntry"]>, "value" | "final_condition" | "auto_condition"> | null;
+  };
+  displayOnly?: boolean;
   /** Show a compact sparkline. Turn off for the densest canvas layout. */
   showSparkline?: boolean;
   /** Override card height. Defaults vary by context. */
@@ -24,6 +30,7 @@ export function MiniStatCard({
   showSparkline = true,
   className,
   isAdmin = false,
+  displayOnly = false,
 }: MiniStatCardProps) {
   const { stat, division, currentEntry, previousEntry, sparklineData, overallAuto } = data;
   const divisionColor = division?.color ?? undefined;
@@ -84,14 +91,7 @@ export function MiniStatCard({
     return true;
   });
 
-  return (
-    <Link
-      href={`/stats/${stat.id}`}
-      className={cn(
-        "group relative flex flex-col rounded-md border bg-card hover:shadow-md transition-shadow",
-        className
-      )}
-    >
+  const content = <>
       <div className="flex-1 p-2 min-w-0">
         <div className="mb-0.5 flex items-start justify-between gap-1">
           <p
@@ -151,6 +151,9 @@ export function MiniStatCard({
           />
         </div>
       )}
-    </Link>
+  </>;
+  const classes = cn("group relative flex flex-col rounded-md border bg-card", className);
+  return displayOnly ? <article className={classes}>{content}</article> : (
+    <Link href={`/stats/${stat.id}`} className={cn(classes, "hover:shadow-md transition-shadow")}>{content}</Link>
   );
 }

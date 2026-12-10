@@ -49,6 +49,11 @@ export function CareCallSyncFields({
     .filter((v): v is string => !!v)
     .sort()
     .at(-1);
+  function worklist(start: string, end: string) {
+    if (reaches || start < "2026-10-26" || process.env.NEXT_PUBLIC_VAULT_CARE_WORKLIST !== "enabled") return null;
+    const period = new URLSearchParams({metric: "care-calls", start, end});
+    return <a className="text-sm underline" target="_blank" rel="noopener noreferrer" href={`https://secure.survivalboard.org/?${period}`}>Open in Vault</a>;
+  }
   function save(
     input: Parameters<typeof saveCareCallAdjustment>[0],
     done?: () => void,
@@ -84,6 +89,8 @@ export function CareCallSyncFields({
                     timeZone: "UTC",
                   })}
                 </p>
+                {worklist(date,date)}
+                {row?.synced_at && <p className="text-xs text-muted-foreground">Last sync {new Date(row.synced_at).toLocaleString("en-US", {timeZone:"America/Phoenix"})} AZ</p>}
                 <label className="block text-xs text-muted-foreground">
                   From Vault
                   <Input
@@ -146,6 +153,7 @@ export function CareCallSyncFields({
     );
   return (
     <div className="space-y-3">
+      {worklist(weekDays[0],weekDays[6])}
       <div className="grid grid-cols-2 gap-3">
         <div>
           <p className="text-xs text-muted-foreground">

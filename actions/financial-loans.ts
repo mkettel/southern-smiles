@@ -11,7 +11,10 @@ export async function checkLoanReview(period: string, task: string, evidence: st
   const { error } = await supabase.from("loan_close_reviews").insert({
     practice_id: practiceId, checked_by: userId, period, task, evidence: evidence.trim(),
   });
-  if (!error) revalidatePath("/admin/financial/loans");
+  if (!error) {
+    revalidatePath("/admin/financial/loans");
+    revalidatePath("/admin/financial/close");
+  }
   return !error;
 }
 import { z } from "zod";

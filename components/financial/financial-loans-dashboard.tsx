@@ -8,8 +8,9 @@ import { saveFinancialLoan, checkLoanReview } from "@/actions/financial-loans";
 import { closeTasks } from "@/lib/loan-close";
 import { hasMazdaPlan } from "@/lib/financial-loans";
 
-function CloseReview({ reviews }: Pick<FinancialLoansData, "reviews">) {
+export function CloseReview({ reviews, fixedPeriod }: Pick<FinancialLoansData, "reviews"> & {fixedPeriod?:string}) {
   const [period, setPeriod] = useState(() => {
+    if (fixedPeriod) return fixedPeriod;
     const today = new Date(new Date().toLocaleString("en-US", {timeZone:"America/Phoenix"}));
     return new Date(Date.UTC(today.getFullYear(), today.getMonth(), 0)).toISOString().slice(0,7);
   });
@@ -18,7 +19,7 @@ function CloseReview({ reviews }: Pick<FinancialLoansData, "reviews">) {
   return <section className="space-y-2 text-sm">
     <div className="flex flex-wrap items-center gap-3">
       <h3 className="font-semibold">Month-end review</h3>
-      <Input className="w-48" aria-label="Review month" type="month" value={period}
+      <Input disabled={!!fixedPeriod} className="w-48" aria-label="Review month" type="month" value={period}
         onChange={e => setPeriod(e.target.value)} />
     </div>
     {!reviews ? <p>Review history unavailable</p> : period && closeTasks(period).map(([key,label]) => {

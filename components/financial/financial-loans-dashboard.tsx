@@ -4,7 +4,42 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, CheckCircle2, Landmark, Pencil, Plus } from "lucide-react";
 import { toast } from "sonner";
-import { saveFinancialLoan } from "@/actions/financial-loans";
+import { saveFinancialLoan, checkLoanReview } from "@/actions/financial-loans";
+import { closeTasks } from "@/lib/loan-close";
+import { hasMazdaPlan } from "@/lib/financial-loans";
+
+function CloseReview({ reviews }: Pick<FinancialLoansData, "reviews">) {
+  const [period, setPeriod] = useState(() => {
+    const today = new Date(new Date().toLocaleString("en-US", {timeZone:"America/Phoenix"}));
+    return new Date(Date.UTC(today.getFullYear(), today.getMonth(), 0)).toISOString().slice(0,7);
+  });
+  const [busy, start] = useTransition();
+  const router = useRouter();
+  return <section className="space-y-2 text-sm">
+    <div className="flex flex-wrap items-center gap-3">
+      <h3 className="font-semibold">Month-end review</h3>
+      <Input className="w-48" aria-label="Review month" type="month" value={period}
+        onChange={e => setPeriod(e.target.value)} />
+    </div>
+    {!reviews ? <p>Review history unavailable</p> : period && closeTasks(period).map(([key,label]) => {
+      const review = reviews.find(r => r.period === period && r.task === key);
+      return <form key={period+key} className="flex flex-wrap items-center gap-2 border-b py-2"
+        onSubmit={e => {
+          e.preventDefault();
+          const note = String(new FormData(e.currentTarget).get("note"));
+          start(async () => {
+            if (await checkLoanReview(period,key,note)) router.refresh();
+            else toast.error("Review not saved. Refresh and check the period.");
+          });
+        }}>
+        <label className="flex-1 min-w-48" htmlFor={key}>{label}</label>
+        {review ? <span className="max-w-sm break-words">Reviewed {review.checked_at.slice(0,10)}: {review.evidence}</span> :
+          <><Input className="max-w-xs" name="note" id={key} placeholder="Evidence or open exceptions" required minLength={3} maxLength={500}/>
+          <Button size="sm" type="submit" disabled={busy}>Record review</Button></>}
+      </form>;
+    })}
+  </section>;
+}
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -31,6 +66,8 @@ export function FinancialLoansDashboard({ initialData }: { initialData: Financia
         <LoanEditor accounts={initialData.liabilityAccounts} />
       </div>
 
+      <CloseReview reviews={initialData.reviews} />
+      {selected && hasMazdaPlan(selected) && <p className="text-sm">Mazda plan: $250 every two weeks ($541.67 monthly average). Contract: $405.43 monthly.</p>}
       <div className="grid border-y sm:grid-cols-4">
         <Summary label="Outstanding debt" value={money(totalDebt)} />
         <Summary label="Monthly equivalent" value={money(monthlyDebtService)} />

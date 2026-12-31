@@ -1,4 +1,5 @@
 "use server";
+import { hasMazdaPlan } from "@/lib/financial-loans";
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -165,7 +166,7 @@ export async function getFinancialTransactionDashboardData(): Promise<
 
   const { data: loans, error: loanError } = await supabase
     .from("financial_loans")
-    .select("id, name, lender_name, loan_type, account_reference, bookkeeping_account_id, current_balance_cents, scheduled_payment_cents, payment_frequency, interest_method")
+    .select("id, name, lender_name, loan_type, account_reference, bookkeeping_account_id, current_balance_cents, scheduled_payment_cents, payment_frequency, interest_method, balance_as_of_date, annual_interest_rate")
     .eq("practice_id", practiceId)
     .eq("status", "active")
     .order("lender_name")
@@ -268,6 +269,9 @@ export async function getFinancialTransactionDashboardData(): Promise<
     scheduleByLoan.set(entry.loan_id as string, schedule);
   }
   const loanSummaries = (loans ?? []).map((loan) => ({
+    dailyPlan: hasMazdaPlan({name: loan.name, lenderName: loan.lender_name, accountReference: loan.account_reference,
+      interestMethod: loan.interest_method, scheduledPaymentCents: Number(loan.scheduled_payment_cents)})
+      ? { balance: Number(loan.current_balance_cents), asOf: loan.balance_as_of_date, rate: Number(loan.annual_interest_rate) } : undefined,
     id: loan.id as string,
     name: loan.name as string,
     lenderName: loan.lender_name as string,

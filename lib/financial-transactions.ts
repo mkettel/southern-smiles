@@ -63,6 +63,7 @@ export interface FinancialTransactionAccountSummary {
 }
 
 export interface FinancialLoanSummary {
+  dailyPlan?: { balance: number; asOf: string; rate: number };
   id: string;
   name: string;
   lenderName: string;

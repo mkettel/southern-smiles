@@ -61,11 +61,13 @@ export interface FinancialLoan {
 }
 
 export interface FinancialLoansData {
+  reviews?: Array<{period:string; task:string; evidence:string; checked_at:string}>;
   loans: FinancialLoan[];
   liabilityAccounts: Array<{ id: string; label: string }>;
 }
 
 export interface LoanSplitCandidate {
+  dailyPlan?: { balance: number; asOf: string; rate: number };
   interestMethod?: string | null;
   paymentFrequency?: string | null;
   lastPrincipalCents?: number | null;
@@ -96,7 +98,7 @@ const EARLY_MONTHLY_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 
 export interface LoanPaymentSuggestion {
   split: LoanPaymentSplit;
-  basis: "schedule" | "early_schedule" | "prorated" | "fixed_fee" | "interest_free" | "unavailable";
+  basis: "schedule" | "early_schedule" | "prorated" | "fixed_fee" | "interest_free" | "unavailable" | "daily";
   dueDate?: string;
 }
 
@@ -115,6 +117,14 @@ export function suggestedLoanPayment(
 ): LoanPaymentSuggestion {
   const unavailable: LoanPaymentSuggestion = { split: { principal: 0, interest: 0, fee: 0 }, basis: "unavailable" };
   if (!loan || totalCents <= 0) return unavailable;
+  if (loan.dailyPlan) {
+    const { balance, asOf, rate } = loan.dailyPlan;
+    const days = (Date.parse(transactionDate ?? "") - Date.parse(asOf)) / 86400000;
+    if (!(days > 0 && rate > 0 && balance > 0)) return unavailable;
+    const interest = Math.round(balance * rate * days / 36500);
+    if (interest >= totalCents || totalCents - interest > balance) return unavailable;
+    return { basis: "daily", split: { principal: totalCents - interest, interest, fee: 0 } };
+  }
 
   const nearby = loan.schedule
     .map((entry) => ({ entry, distance: dateDistance(entry.dueDate, transactionDate) }))
@@ -131,18 +141,11 @@ export function suggestedLoanPayment(
     if (early.length === 1) return { split: scheduleSplit(early[0]!), basis: "early_schedule", dueDate: early[0]!.dueDate };
   }
 
+  // A level payment can span multiple fee tiers.
+  if (loan.interestMethod === "fixed_fee") return unavailable;
   const partial = nearby.find(({ entry }) => totalCents < entry.paymentCents)?.entry;
   if (partial) return { split: prorateSplit(partial, totalCents), basis: "prorated", dueDate: partial.dueDate };
 
-  if (loan.interestMethod === "fixed_fee") {
-    const template = loan.schedule.find((entry) => entry.paymentCents === totalCents);
-    if (template) return { split: scheduleSplit(template), basis: "fixed_fee" };
-    const lastTotal = (loan.lastPrincipalCents ?? 0) + (loan.lastInterestCents ?? 0) + (loan.lastFeeCents ?? 0);
-    if (lastTotal === totalCents) return {
-      split: { principal: loan.lastPrincipalCents ?? 0, interest: loan.lastInterestCents ?? 0, fee: loan.lastFeeCents ?? 0 },
-      basis: "fixed_fee",
-    };
-  }
 
   if (loan.interestMethod === "interest_free") return { split: { principal: totalCents, interest: 0, fee: 0 }, basis: "interest_free" };
   return unavailable;
@@ -217,7 +220,13 @@ function prorateSplit(
   return { principal: allocated[0]!, interest: allocated[1]!, fee: allocated[2]! };
 }
 
-export function monthlyPaymentEquivalent(loan: Pick<FinancialLoan, "scheduledPaymentCents" | "paymentFrequency">) {
+export function hasMazdaPlan(loan: Partial<FinancialLoan>) {
+  return loan.lenderName === "Bank of America" && loan.accountReference === "0617" &&
+    loan.name === "Mazda CX-5" && loan.interestMethod === "amortizing" && loan.scheduledPaymentCents === 40543;
+}
+
+export function monthlyPaymentEquivalent(loan: Pick<FinancialLoan, "scheduledPaymentCents" | "paymentFrequency"> & Partial<FinancialLoan>) {
+  if (hasMazdaPlan(loan)) return Math.round(25000 * 26 / 12);
   if (!loan.scheduledPaymentCents) return 0;
   const multiplier = {
     weekly: 52 / 12,

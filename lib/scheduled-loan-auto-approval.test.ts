@@ -53,6 +53,32 @@ async function post(db: PGlite, transaction = 5, practice = 1) {
   return result.rows[0].posted;
 }
 
+test("Mazda requires a matching reference and posts daily interest only once", async () => {
+  const db = await fixture();
+  try {
+    const loan = "dfadbb4b-8a15-4ac6-be11-da6bb25ec369";
+    const bank = "3bc1460a-6571-45c6-ad9b-6a0b925a4bdb";
+    await db.exec(`
+      ALTER TABLE financial_loans ADD annual_interest_rate numeric, ADD account_reference text, ADD balance_as_of_date date;
+      ALTER TABLE financial_loan_payments ADD financial_transaction_id uuid, ADD total_cents bigint, ADD balance_after_cents bigint;
+      INSERT INTO financial_loans VALUES ('${loan}','${id(1)}','Bank of America','active','verified',
+        'monthly','amortizing',40543,1300000,'2026-08-27',6.79,'0617','2026-12-18');
+      INSERT INTO financial_transactions VALUES
+        ('${id(7)}','${id(1)}','${bank}',false,false,'reviewed',25000,'CKF123POS',null,'2026-12-18'),
+        ('${id(8)}','${id(1)}','${bank}',false,false,'pending',25000,
+        'BUSINESS TO BUSINESS ACH BANK OF AMERICA ONLINE PMT 270101 CKF999POS TEST',null,'2027-01-01');
+      INSERT INTO financial_loan_payments VALUES ('${loan}','2026-12-18','payment','${id(7)}',25000,1300000);
+    `);
+    await db.exec(readFileSync(new URL("../supabase/migrations/20261231050300_mazda_payment.sql", import.meta.url),"utf8"));
+    const attempt = async () => (await db.query("select auto_post_mazda_payment($1,$2) as ok",[id(1),id(8)])).rows[0];
+    assert.deepEqual(await attempt(),{ok:false});
+    await db.exec("update financial_transactions set original_description=replace(original_description,'CKF999','CKF123')");
+    assert.deepEqual(await attempt(),{ok:true});
+    assert.deepEqual(await attempt(),{ok:false});
+    assert.deepEqual((await db.query("select allocations->0->>'interest_cents' as cost from posted_allocations")).rows,[{cost:"3386"}]);
+  } finally { await db.close(); }
+});
+
 test("scheduled loan posting uses exact split and is idempotent", async () => {
   const db = await fixture();
   try {

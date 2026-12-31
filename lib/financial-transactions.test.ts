@@ -270,6 +270,22 @@ test("deposit autoapproval excludes pending deposits, reversals, and unrelated c
   ]) assert.equal(isAutoApprovalEligibleTransaction(deposit(description)), false, description);
 });
 
+test("branch receipts share an inflow key without admitting corrections or transfers", () => {
+  for (const description of [
+    "eDeposit in Branch 12/10/26 03:30:49 PM 123 MAIN ST PHOENIX AZ 1234",
+    "EDEPOSIT IN BRANCH 01/02/27 09:12:05 AM 99 CENTRAL AVE TEMPE AZ 9876",
+  ]) {
+    const row = deposit(description);
+    assert.equal(transactionRuleFingerprint(row), "edeposit in branch");
+    assert.equal(isAutoApprovalEligibleTransaction(row), true);
+    assert.equal(isAutoApprovalEligibleTransaction({ ...row, pending: true }), false);
+    assert.equal(isAutoApprovalEligibleTransaction({ ...row, amount_cents: 100 }), false);
+    for (const invalid of [description + " RETURN", description.replace(" AZ ", " REVERSAL AZ "), "ONLINE TRANSFER FROM " + description]) {
+      assert.equal(isAutoApprovalEligibleTransaction(deposit(invalid)), false);
+    }
+  }
+});
+
 test("ATM cash deposits match independently of location and receipt", () => {
   for (const description of [
     "ATM CASH DEPOSIT ON 11/01 8423 E McDonald Dr Scottsdale AZ 0004360 ATM ID 2201D CARD 0371",

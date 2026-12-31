@@ -1,4 +1,5 @@
 import Link from "next/link";
+import {AdpClose} from "@/components/financial/adp-close";
 import {revalidatePath} from "next/cache";
 import {notFound} from "next/navigation";
 import {requireMemberModuleAccess} from "@/actions/member-module-access";
@@ -39,7 +40,7 @@ async function sign(period:string,expected:string,form:FormData){
 }
 
 export default async function ClosePage({searchParams}:{searchParams:Promise<{month?:string}>}){
-  const {results,reviews,period,last,versions,closed,canSign,fingerprint,blockers}=await load((await searchParams).month);
+  const {results,reviews,period,last,versions,closed,canSign,fingerprint,blockers,payroll}=await load((await searchParams).month);
   const total=results.reduce((n,r)=>n+r.count,0);
   return <FinancialWorkspaceShell active="close">
     <div className="space-y-5">
@@ -50,6 +51,7 @@ export default async function ClosePage({searchParams}:{searchParams:Promise<{mo
           <button className="rounded bg-primary px-4 py-2 text-sm text-primary-foreground">Compare</button></form>
       </header>
       <p className="text-sm text-muted-foreground">Bank readings nearest midnight (Arizona, within 12 hours), not statement balances. Credit balances show debt owed.</p>
+      <AdpClose key={period} period={period} rows={payroll}/>
       {!results.length && <p>No linked accounts. Reconciliation unavailable.</p>}
       {results.map(r=><details key={r.id} open={r.issues.length>0||r.timing} className="border-b pb-3 text-sm">
         <summary className="cursor-pointer py-2 font-medium">{r.nickname||r.name} · {r.mask} · {r.count} transactions · {r.issues.length?"Review":r.timing?"Timing difference":"Matched"} · Difference {money(r.variance)}</summary>

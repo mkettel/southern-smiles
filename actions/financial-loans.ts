@@ -1,6 +1,19 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { closeTasks } from "@/lib/loan-close";
+
+export async function checkLoanReview(period: string, task: string, evidence: string) {
+  const { supabase, practiceId, userId } = await requireMemberModuleAccess("financial");
+  if (!z.string().regex(/^\d{4}-(0[1-9]|1[012])$/).safeParse(period).success ||
+      !closeTasks(period).some(([key]) => key === task) ||
+      !z.string().trim().min(3).max(500).safeParse(evidence).success) return false;
+  const { error } = await supabase.from("loan_close_reviews").insert({
+    practice_id: practiceId, checked_by: userId, period, task, evidence: evidence.trim(),
+  });
+  if (!error) revalidatePath("/admin/financial/loans");
+  return !error;
+}
 import { z } from "zod";
 import { requireMemberModuleAccess } from "@/actions/member-module-access";
 import type { FinancialLoan, FinancialLoansData } from "@/lib/financial-loans";
@@ -83,7 +96,10 @@ export async function getFinancialLoansData(): Promise<FinancialLoansData> {
     scheduleByLoan.set(row.loan_id as string, schedule);
   }
 
+  const reviews = await supabase.from("loan_close_reviews").select("period,task,evidence,checked_at")
+    .eq("practice_id", practiceId).order("checked_at", {ascending:false}).limit(500);
   return {
+    reviews: reviews.data ?? undefined,
     loans: (loanResult.data ?? []).map((row) => {
       const feed = feeds.get(row.linked_financial_account_id);
       const syncedDate = feed?.balance_updated_at?.slice(0, 10);

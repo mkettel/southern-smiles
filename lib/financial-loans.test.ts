@@ -1,5 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { closeTasks } from "./loan-close";
+import { monthlyPaymentEquivalent } from "./financial-loans";
+
+test("monthly, quarter and tax year reviews stack", () => {
+  assert.deepEqual(["2026-11","2026-09","2026-12"].map(m => closeTasks(m).length), [2,3,4]);
+});
+
+test("biweekly plan does not replace other contractual minimums", () => {
+  const loan = { lenderName:"Bank of America", name:"Mazda CX-5", accountReference:"0617",
+    paymentFrequency:"monthly", scheduledPaymentCents:40543, interestMethod:"amortizing" };
+  assert.equal(monthlyPaymentEquivalent(loan),54167);
+  assert.equal(monthlyPaymentEquivalent({...loan,accountReference:"other"}),40543);
+});
 import { availableCredit, creditUtilization, loanProgress, suggestedLoanPayment, suggestedLoanPaymentAllocations, suggestedLoanPaymentSplit } from "@/lib/financial-loans";
 
 test("line of credit utilization uses the revolving credit limit", () => {
@@ -78,12 +91,18 @@ test("prorates a split payment and preserves every cent", () => {
   assert.deepEqual(split, { principal: 47914, interest: 15376, fee: 0 });
 });
 
-test("reuses a fixed-fee transaction template outside the date window", () => {
+test("never carries an expired fee tier forward", () => {
   const split = suggestedLoanPaymentSplit({
     interestMethod: "fixed_fee",
     schedule: [{ dueDate: "2026-05-27", paymentCents: 46873, principalCents: 24481, interestCents: 0, feeCents: 22392 }],
   }, 46873, "2026-09-02");
-  assert.deepEqual(split, { principal: 24481, interest: 0, fee: 22392 });
+  assert.deepEqual(split, { principal: 0, interest: 0, fee: 0 });
+});
+
+test("daily interest uses elapsed days, not contractual payment size", () => {
+  const loan = { dailyPlan: { balance: 1300000, rate: 6.79, asOf: "2026-11-06" }, schedule: [] };
+  assert.equal(suggestedLoanPayment(loan, 25000, "2026-11-20").split.interest, 3386);
+  assert.equal(suggestedLoanPayment(loan, 25000, "2026-11-05").basis, "unavailable");
 });
 
 test("allocates one Amex withdrawal across two scheduled draws", () => {

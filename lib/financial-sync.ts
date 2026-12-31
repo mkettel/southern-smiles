@@ -449,24 +449,25 @@ export async function syncFinancialTransactions({
     // change for a previously imported installment to become eligible.
     const { data: loanBacklog, error: loanBacklogError } = await supabase
       .from("financial_transactions")
-      .select("id")
+      .select("id,original_description")
       .eq("practice_id", practiceId)
       .eq("connection_id", connectionId)
       .eq("review_status", "pending")
       .eq("pending", false)
       .eq("is_removed", false)
       .gt("amount_cents", 0)
-      .or("original_description.ilike.BUSINESS TO BUSINESS ACH EverBank%,name.ilike.BUSINESS TO BUSINESS ACH EverBank%")
+      .or("original_description.ilike.BUSINESS TO BUSINESS ACH EverBank%,name.ilike.BUSINESS TO BUSINESS ACH EverBank%,original_description.ilike.BUSINESS TO BUSINESS ACH BANK OF AMERICA ONLINE PMT%")
       .order("transaction_date")
       .limit(500);
     if (loanBacklogError) throw new Error(loanBacklogError.message);
     for (const transaction of loanBacklog ?? []) {
-      const { error } = await supabase.rpc("auto_post_scheduled_loan_payment", {
+      const mazda = /^BUSINESS TO BUSINESS ACH BANK OF AMERICA ONLINE PMT /i.test(transaction.original_description ?? "");
+      const { error } = await supabase.rpc(mazda ? "auto_post_mazda_payment" : "auto_post_scheduled_loan_payment", {
         p_practice_id: practiceId,
         p_transaction_id: transaction.id,
       });
       // Deploying the app before its migration must not stop bank imports.
-      if (error?.code === "PGRST202") break;
+      if (error?.code === "PGRST202") continue;
       if (error) throw new Error(error.message);
     }
 

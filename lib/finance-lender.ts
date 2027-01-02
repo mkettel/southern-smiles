@@ -361,57 +361,88 @@ export function lenderChecks(input: FinanceInput, src: LoansInput, period: strin
     }
     const independent = statement?.principal_cents ?? null;
     const reportedCost = statement?.ytd_cost_cents ?? null;
-    const trackerParts = group.map((l) => {
-      const asOf = activity
-        .filter(
-          (p) =>
-            p.loan_id === l.id && p.balance_after_cents !== null && p.payment_date >= l.balance_anchor_date,
-        )
-        .sort((a, b) => b.payment_date.localeCompare(a.payment_date) || b.id.localeCompare(a.id))[0];
-      if (asOf) return asOf.balance_after_cents;
-      if (l.balance_anchor_date <= closing) return l.balance_anchor_cents;
-      return null;
-    });
     // The two original draw balances do not include the subsequent combined
     // installments. Carry only supported combined debits across January 1.
     const unallocated = combined
-      ? sum(
-          ledger.lines.flatMap((l) => {
-            if (
-              l.bookkeeping_account_id !== id ||
-              l.debit_cents !== 66547 ||
-              activity.some((p) => p.journal_entry_id === l.journal_entry_id)
-            )
-              return [];
-            const entry = ledger.entries.find((e) => e.id === l.journal_entry_id);
-            if (
-              !entry ||
-              entry.entry_date > closing ||
-              entry.entry_date <= (baseline?.through ?? "") ||
-              entry.status !== "posted" ||
-              entry.source_type !== "bank_transaction"
-            )
-              return [];
-            const legs = input.links.filter((x) => x.journal_entry_id === entry.id);
-            const cash = input.transactions.find((t) => t.id === legs[0]?.financial_transaction_id);
-            if (
-              legs.length !== 1 ||
-              !cash ||
-              cash.pending ||
-              cash.is_removed ||
-              cash.transaction_date !== entry.entry_date ||
-              cash.amount_cents !== l.debit_cents ||
-              !/\bAMEX\b|AMERICAN EXPRESS/i.test([cash.name, cash.original_description].join(" "))
-            )
-              return [];
-            return [l.debit_cents];
-          }),
+      ? ledger.lines.flatMap((l) => {
+          if (
+            l.bookkeeping_account_id !== id ||
+            l.debit_cents !== 66547 ||
+            activity.some((p) => p.journal_entry_id === l.journal_entry_id)
+          )
+            return [];
+          const entry = ledger.entries.find((e) => e.id === l.journal_entry_id);
+          if (
+            !entry ||
+            entry.entry_date > closing ||
+            entry.entry_date <= (baseline?.through ?? "") ||
+            entry.status !== "posted" ||
+            entry.source_type !== "bank_transaction"
+          )
+            return [];
+          const legs = input.links.filter((x) => x.journal_entry_id === entry.id);
+          const cash = input.transactions.find((t) => t.id === legs[0]?.financial_transaction_id);
+          if (
+            legs.length !== 1 ||
+            !cash ||
+            cash.pending ||
+            cash.is_removed ||
+            cash.transaction_date !== entry.entry_date ||
+            cash.amount_cents !== l.debit_cents ||
+            !/\bAMEX\b|AMERICAN EXPRESS/i.test([cash.name, cash.original_description].join(" "))
+          )
+            return [];
+
+          return [{ date: entry.entry_date, amount: l.debit_cents }];
+        })
+      : [];
+    function tracked(openingOnly: boolean) {
+      if (feed) return null;
+      const parts: number[] = [];
+      for (const loan of group) {
+        if (loan.balance_anchor_date > closing || (openingOnly && loan.balance_anchor_date >= first))
+          return null;
+        const rows = activity
+          .filter(
+            (p) =>
+              p.loan_id === loan.id &&
+              p.payment_date >= loan.balance_anchor_date &&
+              (!openingOnly || p.payment_date < first),
+          )
+          .sort((a, b) => b.payment_date.localeCompare(a.payment_date));
+        const last = rows[0];
+        if (
+          !last ||
+          (last.payment_date === loan.balance_anchor_date &&
+            rows.every((p) => p.balance_after_cents === null))
+        ) {
+          parts.push(loan.balance_anchor_cents);
+          continue;
+        }
+        // Row IDs do not establish payment order. Do not select a random
+        // closing balance or fall back to an older, pre-payment observation.
+        if (
+          last.balance_after_cents === null ||
+          rows.some(
+            (p) => p.payment_date === last.payment_date && p.balance_after_cents !== last.balance_after_cents,
+          )
         )
-      : 0;
-    const tracker =
-      feed || trackerParts.some((v) => v === null)
-        ? null
-        : sum([...(trackerParts as number[]), -unallocated]);
+          return null;
+        parts.push(last.balance_after_cents);
+      }
+      return sum([
+        ...parts,
+        ...unallocated.filter((v) => !openingOnly || v.date < first).map((v) => -v.amount),
+      ]);
+    }
+    const openingTracker = tracked(true),
+      tracker = tracked(false);
+    const openingGap = openingTracker === null ? null : sum([opening, -openingTracker]);
+    const gap = tracker === null ? null : sum([ending, -tracker]);
+    const gapChange = openingGap === null || gap === null ? null : sum([gap, -openingGap]);
+    const lenderGap = independent === null ? null : sum([ending, -independent]);
+    const trackerLenderGap = tracker === null || independent === null ? null : sum([tracker, -independent]);
+    const costGap = reportedCost === null ? null : sum([ytdCost, -reportedCost]);
     const basis = fingerprint([
       id,
       period,
@@ -420,10 +451,10 @@ export function lenderChecks(input: FinanceInput, src: LoansInput, period: strin
       ytdCost,
       bases,
       movements,
+      openingTracker,
       tracker,
       amendments.map((a) => a.id),
     ]);
-    const gap = tracker === null ? null : sum([ending, -tracker]);
     const earliest = group[0]?.originated_on;
     const handoff =
       gap &&
@@ -478,8 +509,14 @@ export function lenderChecks(input: FinanceInput, src: LoansInput, period: strin
       period,
       opening,
       ending,
+      openingTracker,
+      openingGap,
       tracker,
       gap,
+      gapChange,
+      lenderGap,
+      trackerLenderGap,
+      costGap,
       handoff,
       basis,
       statement,

@@ -102,6 +102,13 @@ function AccountRow({ a, context, closed }: { a: BankProof; context: Context; cl
             {a.end ? stamp(a.end.synced_at) + " · " + money(a.end.balance_cents) : "Missing"}
           </p>
         )}
+        {a.pendingMatch && (
+          <p>
+            {a.pendingMatch.count} pending {a.pendingMatch.count === 1 ? "item nets" : "items net"} to{" "}
+            {money(a.pendingMatch.change)}, matching the unexplained change between readings. Settlement
+            unconfirmed.
+          </p>
+        )}
         {a.timing === 0 && <p>Difference clears at the follow-up reading. Verify the cutoff.</p>}
         {!ok && <p className="text-amber-800 dark:text-amber-300">{a.issues.join(" · ")}</p>}
         {!closed && (

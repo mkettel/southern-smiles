@@ -32,6 +32,53 @@ test("an equal variance on both boundaries still blocks, and later matching is n
   assert.equal(bank.movement, bank.bookMovement);
   assert.equal(lastClosedMonth("2027-01-01"), "2026-12");
 });
+test("all pending items may explain the change in balance, never settle cash or clear the opening", () => {
+  const input = basicBooks();
+  const reads = [reading("2026-12-01", 9900), reading("2027-01-01", 10200)];
+  const pending = (n: number, cents: number) => ({
+    ...input.transactions[0],
+    id: uid(n),
+    provider_transaction_id: "hold" + n,
+    transaction_date: "2026-12-30",
+    amount_cents: cents,
+    pending: true,
+  });
+  input.transactions.push(pending(20, 300), pending(21, -200));
+  const review = close(reads, [], input);
+  const bank = review.accounts[0];
+  assert.deepEqual(bank.pendingMatch, { count: 2, change: -100 });
+  assert.equal(bank.startGap, -100);
+  assert.equal(bank.endGap, -200);
+  assert.equal(bank.movement, 400);
+  assert.equal(bank.bookMovement, 400);
+  assert.equal(review.ready, false);
+  assert.equal(bank.status, "open");
+  assert.equal(review.exceptions.filter((x) => x.problem === "pending").length, 2);
+  assert.equal(close([], [], input).accounts[0].pendingMatch, null);
+  const proof: Resolution = {
+    kind: "statement",
+    issue_key: bank.key,
+    period: "2026-12",
+    id: "decision",
+    evidence: "Verified statement reference",
+    created_at: "2027-01-01",
+    created_by: owner,
+    opening_cents: 9900,
+    closing_cents: 10200,
+  };
+  const statement = close(reads, [proof], input);
+  assert.equal(statement.accounts[0].pendingMatch, null);
+  assert.equal(statement.ready, false);
+  input.transactions.push(pending(22, 1));
+  assert.equal(close(reads, [], input).accounts[0].pendingMatch, null);
+  input.transactions[3].is_removed = true;
+  assert.deepEqual(close(reads, [], input).accounts[0].pendingMatch, bank.pendingMatch);
+  input.transactions[2].currency_code = "EUR";
+  assert.equal(close(reads, [], input).accounts[0].pendingMatch, null);
+  input.transactions[2].currency_code = "USD";
+  input.transactions[2].transaction_date = "2026-12-24";
+  assert.equal(close(reads, [], input).accounts[0].pendingMatch, null);
+});
 test("an independent statement substitutes missing observations only when the figures match", () => {
   const a = close([]).accounts[0];
   const proof: Resolution = {

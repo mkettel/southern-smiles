@@ -9,6 +9,10 @@ exceptions first. Do not copy a bookkeeper's result merely because it differs.
    suggests timing, not a waiver. If a reading is absent or off, enter the actual
    opening and closing balances and a statement reference. Do not enter an expected
    amount. Account differences must still be zero; a new note cannot clear them.
+   For bank readings only, a pending match identifies when all outstanding,
+   unlinked USD items for the period are in the final seven days and together
+   equal the unexplained balance change. It never uses a subset, modifies a
+   statement or settles a transaction. A prior opening gap stays separate.
 2. Inspect pending settlements, unposted, removed, foreign-currency or mismatched
    transactions in Bookkeeping. Existing named-card and reciprocal-reference rules
    still handle uniquely supported transfers during bank sync. Match each settled

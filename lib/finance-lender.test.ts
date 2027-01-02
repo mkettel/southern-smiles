@@ -192,6 +192,48 @@ test("shared, pending, removed or inconsistent earlier items never explain a gap
   assert.equal(other.check().handoff!.matched, 0);
 });
 
+test("a prior balance gap does not become another expense or another monthly difference", () => {
+  const { src, check, review } = fixture();
+  src.loans[0].balance_anchor_cents += 250;
+  src.payments[0].balance_after_cents! += 250;
+  const before = check();
+  assert.equal(before.openingTracker, 100250);
+  assert.equal(before.openingGap, -250);
+  assert.equal(before.gap, -250);
+  assert.equal(before.gapChange, 0);
+  assert.equal(before.lenderGap, null);
+  assert.equal(before.trackerLenderGap, null);
+  assert.equal(before.costGap, null);
+  assert.ok(before.issues.includes("Tracker differs from ledger"));
+  assert.equal(before.monthlyCost, 1000);
+  src.reviews.push({ ...review(), principal_cents: 91500, ytd_cost_cents: 1130 });
+  const g = check();
+  assert.equal(g.lenderGap, -500);
+  assert.equal(g.trackerLenderGap, -250);
+  assert.equal(g.costGap, -130);
+  assert.equal(g.control.status, "open");
+  src.loans[0].balance_anchor_cents += 70;
+  assert.equal(check().gapChange, 70);
+  assert.ok(check().issues.includes("Ledger changed after review"));
+  const jan = check("2027-01");
+  assert.equal(jan.openingGap, g.gap);
+  assert.equal(jan.gapChange, 0);
+  assert.equal(jan.monthlyCost, 0);
+});
+test("no inferred opening for a new loan, missing latest balance or conflicting same-day principal", () => {
+  const { src, check } = fixture();
+  assert.equal(check("2026-09").openingTracker, null);
+  assert.equal(check("2026-09").gapChange, null);
+  src.payments[0].balance_after_cents = null;
+  assert.equal(check().tracker, null);
+  src.payments[0].balance_after_cents = 91000;
+  src.payments.push({ ...src.payments[0], id: uid(56), balance_after_cents: 90000 });
+  assert.equal(check().tracker, null);
+  src.payments.reverse();
+  assert.equal(check().tracker, null);
+  assert.equal(check("2027-01").openingTracker, null);
+  assert.equal(check("2027-01").gapChange, null);
+});
 test("independent year-end evidence is required, content bound and mismatch sensitive", () => {
   const { check, review, src, i } = fixture();
   assert.equal(check("2026-11").control.status, "provisional");
@@ -221,6 +263,9 @@ test("Amex combined repayment stays on a single liability without invented per-d
   src.payments = [];
   const g = check();
   assert.equal(g.tracker, 33453);
+  assert.equal(g.openingTracker, 100000);
+  assert.equal(g.gapChange, 0);
+  assert.equal(check("2027-01").openingTracker, 33453);
   assert.equal(check("2027-01").tracker, 33453);
   assert.equal(check("2027-01").opening, 33453);
   assert.equal(check("2027-01").ytdCost, 0);

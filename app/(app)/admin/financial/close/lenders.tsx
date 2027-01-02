@@ -23,14 +23,20 @@ function Detail({ g, revision }: { g: LoanGroup; revision: number }) {
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
           {(
             [
-              ["Opening principal", g.opening],
+              ["Ledger opening", g.opening],
+              ["Tracker opening", g.openingTracker],
+              ["Opening gap", g.openingGap],
+              ["Change in gap", g.gapChange],
               ["Ledger closing", g.ending],
               ["Tracker closing", g.tracker],
-              ["Ledger less tracker", g.gap],
+              ["Closing gap", g.gap],
               ["Lender closing", g.independent],
               ["Period costs", g.monthlyCost],
               ["Ledger costs YTD", g.ytdCost],
               ["Lender costs YTD", g.reportedCost],
+              ["Ledger less lender costs", g.costGap],
+              ["Ledger less lender principal", g.lenderGap],
+              ["Tracker less lender principal", g.trackerLenderGap],
             ] as const
           ).map(([key, value]) => (
             <div key={key}>
@@ -39,6 +45,16 @@ function Detail({ g, revision }: { g: LoanGroup; revision: number }) {
             </div>
           ))}
         </dl>
+        {(!!g.gap || !!g.openingGap) && (
+          <p className="text-muted-foreground">
+            Gap = ledger less tracker.{" "}
+            {g.gapChange === 0
+              ? "The opening and closing differences are equal."
+              : g.gapChange === null
+                ? "No comparable pair of tracker balances."
+                : "The difference changed this month."}
+          </p>
+        )}
         {g.issues.length > 0 && <p className="text-amber-800 dark:text-amber-300">{g.issues.join(" · ")}</p>}
         {g.handoff && <HandoffBreakdown comparison={g.handoff} />}
         {g.movements.length > 0 && (

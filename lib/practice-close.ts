@@ -56,6 +56,7 @@ export type BankProof = {
   bookMovement: number;
   cutoff: { opening: number; activity: number; closing: number; items: number };
   timing: number | null;
+  pendingMatch: { count: number; change: number } | null;
   count: number;
   resolution: Resolution | null;
   issues: string[];
@@ -276,13 +277,29 @@ export function practiceClose(period: string, input: FinanceInput, evidence: Evi
     if (endGap) issues.push("Closing difference");
     if (kind === "statement" && sum([movement, statementActivity]) !== sum([bookMovement, cutoff.activity]))
       issues.push("Bank and journal movement differ");
-    if (
-      kind === "statement" &&
-      opening !== null &&
-      closingBalance !== null &&
-      sum([opening, movement, statementActivity]) !== closingBalance
-    )
-      issues.push("Bank activity does not explain balance change");
+    const unexplained =
+      kind === "statement" && opening !== null && closingBalance !== null
+        ? sum([closingBalance, -opening, -movement, -statementActivity])
+        : null;
+    if (unexplained) issues.push("Bank activity does not explain balance change");
+    // A bank may reflect holds before activity settles. Compare the whole
+    // outstanding set, never a subset selected to manufacture a match.
+    const pending = subset.filter((t) => t.pending);
+    const pendingMatch =
+      !resolution &&
+      sign &&
+      unexplained &&
+      pending.length &&
+      pending.every(
+        (t) =>
+          t.currency_code === "USD" &&
+          t.amount_cents !== 0 &&
+          Date.parse(closing) - Date.parse(t.transaction_date) < 7 * 86400000 &&
+          !input.links.some((l) => l.financial_transaction_id === t.id),
+      ) &&
+      sum(pending.map((t) => -sign * t.amount_cents)) === unexplained
+        ? { count: pending.length, change: unexplained }
+        : null;
     const later = nearestBalance(evidence.readings, id, follow);
     const followRows = input.transactions.filter(
       (t) =>
@@ -320,6 +337,7 @@ export function practiceClose(period: string, input: FinanceInput, evidence: Evi
       resolution,
       issues,
       timing,
+      pendingMatch,
     });
   }
   for (const a of [...input.accounts].sort((a, b) => a.id.localeCompare(b.id))) {

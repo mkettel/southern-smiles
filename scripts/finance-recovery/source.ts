@@ -55,6 +55,7 @@ const optional = [
   "accounting_adjustment_files",
   "accounting_change_history",
   "accounting_payroll_runs",
+  "accounting_lender_reviews",
   "accounting_close_resolutions",
   "accounting_fixed_assets",
 ];

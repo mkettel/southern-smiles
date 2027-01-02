@@ -95,6 +95,12 @@ export interface LoanPaymentAllocation extends LoanPaymentSplit {
 
 const NEARBY_SCHEDULE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const EARLY_MONTHLY_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+// A deferred installment may increase the projected debt. It is not
+// a bank allocation that can be posted with nonnegative principal.
+function canAllocate(row:LoanSplitCandidate["schedule"][number]){
+  return [row.principalCents,row.interestCents,row.feeCents,row.paymentCents].every(v=>Number.isSafeInteger(v)&&v>=0)
+    && row.paymentCents>0 && row.principalCents+row.interestCents+row.feeCents===row.paymentCents;
+}
 
 export interface LoanPaymentSuggestion {
   split: LoanPaymentSplit;
@@ -127,6 +133,7 @@ export function suggestedLoanPayment(
   }
 
   const nearby = loan.schedule
+    .filter(canAllocate)
     .map((entry) => ({ entry, distance: dateDistance(entry.dueDate, transactionDate) }))
     .filter(({ distance }) => distance <= NEARBY_SCHEDULE_WINDOW_MS)
     .sort((a, b) => a.distance - b.distance);
@@ -135,7 +142,7 @@ export function suggestedLoanPayment(
 
   // Monthly installments may be paid early. Keep these estimates distinct from nearby matches.
   if (loan.paymentFrequency === "monthly" && transactionDate) {
-    const early = loan.schedule.filter((entry) => entry.dueDate > transactionDate
+    const early = loan.schedule.filter((entry) => canAllocate(entry) && entry.dueDate > transactionDate
       && dateDistance(entry.dueDate, transactionDate) <= EARLY_MONTHLY_WINDOW_MS
       && entry.paymentCents === totalCents);
     if (early.length === 1) return { split: scheduleSplit(early[0]!), basis: "early_schedule", dueDate: early[0]!.dueDate };
@@ -166,6 +173,7 @@ export function suggestedLoanPaymentAllocations(
   for (const group of groups.values()) {
     const candidates = group.flatMap((loan) => {
       const entry = loan.schedule
+        .filter(canAllocate)
         .map((schedule) => ({ schedule, distance: dateDistance(schedule.dueDate, transactionDate) }))
         .filter(({ distance }) => distance <= NEARBY_SCHEDULE_WINDOW_MS)
         .sort((left, right) => left.distance - right.distance)[0]?.schedule;

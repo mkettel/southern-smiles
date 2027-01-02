@@ -6,7 +6,8 @@ import { requireFinanceAdmin } from "./finance-admin";
 import { practiceLedger, practiceRows, consistentRead, type AdminDb } from "./finance-data";
 import { practiceClose, readingSchema, resolutionSchema, type Control } from "./practice-close";
 import { boundaries } from "./monthly-close";
-import { closeTasks } from "./loan-close";
+import { loadLenderInput } from "./finance-lender-data";
+import { lenderChecks } from "./finance-lender";
 import { fingerprint } from "./finance-integrity";
 import { payrollCheck, payrollSchema } from "./finance-payroll";
 
@@ -38,7 +39,7 @@ const owner = z.object({
 });
 async function closingRecords(db: AdminDb, period: string) {
   const dates = boundaries(period);
-  const [input, resolutions, connections, accounts, refs, bounds, signatures, payrollHistory] =
+  const [input, resolutions, connections, accounts, refs, bounds, signatures, payrollHistory, loanHistory] =
     await Promise.all([
       practiceLedger(db),
       practiceRows(db, "accounting_close_resolutions", "*", resolutionSchema),
@@ -69,6 +70,7 @@ async function closingRecords(db: AdminDb, period: string) {
         .eq("period", period)
         .order("signed_at", { ascending: false }),
       practiceRows(db, "accounting_payroll_runs", "*", payrollSchema),
+      loadLenderInput(db),
     ]);
   for (const r of [refs, bounds, signatures])
     if (r.error || r.count !== r.data?.length) throw Error("Incomplete close evidence");
@@ -94,21 +96,13 @@ async function closingRecords(db: AdminDb, period: string) {
     detail: synced.length + " of " + live.length + " active accounts refreshed since month-end",
     evidence: fingerprint(synced.map((a) => [a.id, a.connection_id])),
   });
-  for (const [key, title] of closeTasks(period)) {
-    const r = reviews.find((r) => r.task === key);
-    controls.push({
-      key,
-      title,
-      status: r ? "verified" : "open",
-      detail: r?.evidence ?? "Review not recorded",
-      evidence: fingerprint(r ?? null),
-    });
-  }
+  const lenders = lenderChecks(input, loanHistory, period);
+  controls.push(...lenders.controls);
   const payroll = payrollCheck(input, period, payrollHistory);
   controls.push(payroll.control);
   const result = practiceClose(period, input, { readings, resolutions, controls });
   const closed = result.ready && versions[0]?.fingerprint === result.fingerprint;
-  return { result, reviews, versions, closed, payroll };
+  return { result, reviews, versions, closed, payroll, lenders };
 }
 export const loadPracticeClose = cache(async (period: string) => {
   const { supabase } = await requireFinanceAdmin();

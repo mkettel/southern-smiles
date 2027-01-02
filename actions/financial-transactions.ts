@@ -1,5 +1,6 @@
 "use server";
 import { hasMazdaPlan } from "@/lib/financial-loans";
+import { OWNER_BANK_PRACTICE } from "@/lib/owner-bank-stats";
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -185,6 +186,17 @@ export async function getFinancialTransactionDashboardData(): Promise<
     .eq("practice_id", practiceId)
     .order("due_date", { ascending: true });
   if (loanScheduleError) throw new Error(loanScheduleError.message);
+  const revised = new Set<string>();
+  if (practiceId === OWNER_BANK_PRACTICE) {
+    const rows = await supabase.from("accounting_lender_reviews")
+      .select("bookkeeping_account_id", {count:"exact"}).eq("practice_id",practiceId).eq("kind","amendment");
+    if (rows.error || rows.data?.length !== rows.count) {
+      // A missing migration must not break feed review or enable stale suggestions.
+      for (const l of loans ?? []) revised.add(l.bookkeeping_account_id);
+    } else {
+      for (const r of rows.data ?? []) revised.add(r.bookkeeping_account_id);
+    }
+  }
 
   const transactionResult = includedAccountIds.length
     ? await supabase
@@ -269,7 +281,7 @@ export async function getFinancialTransactionDashboardData(): Promise<
     scheduleByLoan.set(entry.loan_id as string, schedule);
   }
   const loanSummaries = (loans ?? []).map((loan) => ({
-    dailyPlan: hasMazdaPlan({name: loan.name, lenderName: loan.lender_name, accountReference: loan.account_reference,
+    dailyPlan: !revised.has(loan.bookkeeping_account_id) && hasMazdaPlan({name: loan.name, lenderName: loan.lender_name, accountReference: loan.account_reference,
       interestMethod: loan.interest_method, scheduledPaymentCents: Number(loan.scheduled_payment_cents)})
       ? { balance: Number(loan.current_balance_cents), asOf: loan.balance_as_of_date, rate: Number(loan.annual_interest_rate) } : undefined,
     id: loan.id as string,
@@ -281,11 +293,11 @@ export async function getFinancialTransactionDashboardData(): Promise<
     currentBalanceCents: Number(loan.current_balance_cents),
     scheduledPaymentCents: loan.scheduled_payment_cents === null ? null : Number(loan.scheduled_payment_cents),
     paymentFrequency: loan.payment_frequency as string | null,
-    interestMethod: loan.interest_method as string,
+    interestMethod: revised.has(loan.bookkeeping_account_id) ? "unknown" : loan.interest_method as string,
     lastPrincipalCents: latestPaymentByLoan.get(loan.id as string)?.principal ?? null,
     lastInterestCents: latestPaymentByLoan.get(loan.id as string)?.interest ?? null,
     lastFeeCents: latestPaymentByLoan.get(loan.id as string)?.fee ?? null,
-    schedule: scheduleByLoan.get(loan.id as string) ?? [],
+    schedule: revised.has(loan.bookkeeping_account_id) ? [] : scheduleByLoan.get(loan.id as string) ?? [],
   }));
 
   return {

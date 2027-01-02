@@ -49,7 +49,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { availableCredit, creditUtilization, loanProgress, monthlyPaymentEquivalent, type FinancialLoan, type FinancialLoansData } from "@/lib/financial-loans";
 import { cn } from "@/lib/utils";
 
-export function FinancialLoansDashboard({ initialData }: { initialData: FinancialLoansData }) {
+export function FinancialLoansDashboard({ initialData, practiceControls }: { initialData: FinancialLoansData; practiceControls?: React.ReactNode }) {
   const activeLoans = initialData.loans.filter((loan) => loan.status === "active");
   const [selectedId, setSelectedId] = useState(activeLoans[0]?.id ?? initialData.loans[0]?.id ?? null);
   const selected = initialData.loans.find((loan) => loan.id === selectedId) ?? null;
@@ -67,10 +67,10 @@ export function FinancialLoansDashboard({ initialData }: { initialData: Financia
         <LoanEditor accounts={initialData.liabilityAccounts} />
       </div>
 
-      <CloseReview reviews={initialData.reviews} />
+      {practiceControls ?? <CloseReview reviews={initialData.reviews} />}
       {selected && hasMazdaPlan(selected) && <p className="text-sm">Mazda plan: $250 every two weeks ($541.67 monthly average). Contract: $405.43 monthly.</p>}
       <div className="grid border-y sm:grid-cols-4">
-        <Summary label="Outstanding debt" value={money(totalDebt)} />
+        <Summary label={practiceControls ? "Tracker debt before reconciliation" : "Outstanding debt"} value={money(totalDebt)} />
         <Summary label="Monthly equivalent" value={money(monthlyDebtService)} />
         <Summary label="Active loans" value={String(activeLoans.length)} />
         <Summary label="Need term details" value={String(incomplete)} warning={incomplete > 0} />

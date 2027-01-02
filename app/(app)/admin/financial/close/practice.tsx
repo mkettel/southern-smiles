@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CircleCheck, CircleAlert, LockKeyhole } from "lucide-react";
 import { FinancialWorkspaceShell } from "@/components/financial/financial-workspace-shell";
-import { CloseReview } from "@/components/financial/financial-loans-dashboard";
+import { LenderSection } from "./lenders";
 import { lastClosedMonth, type BankProof } from "@/lib/practice-close";
 import { loadPracticeClose } from "@/lib/practice-close-data";
 import { money, stamp, action, field } from "@/lib/finance-display";
@@ -280,7 +280,7 @@ export async function PracticeClosePage({ selected }: { selected?: string }) {
             View ledger checks
           </Link>
           {r.controls
-            .filter((c) => !["bank", "splits", "quarter", "year", "payroll"].includes(c.key))
+            .filter((c) => c.key !== "payroll" && !c.key.startsWith("lender:"))
             .map((c) => (
               <p key={c.key} className="break-words">
                 <strong>{c.title}</strong> · {c.detail}
@@ -288,7 +288,17 @@ export async function PracticeClosePage({ selected }: { selected?: string }) {
             ))}
         </div>
         <PayrollSection pay={data.payroll} revision={revision} closed={closed} />
-        <CloseReview key={period} fixedPeriod={period} reviews={reviews} />
+        <LenderSection data={data.lenders} revision={revision} />
+        {reviews.length > 0 && (
+          <details>
+            <summary className="cursor-pointer">Prior checklist notes</summary>
+            {reviews.map((r) => (
+              <p className="break-words" key={r.task}>
+                {r.task} · {r.evidence} · {stamp(r.checked_at)}
+              </p>
+            ))}
+          </details>
+        )}
         <section className="space-y-3 border-t pt-5">
           <h3 className="font-semibold">Close history</h3>
           {versions.length === 0 && <p>No signature on file.</p>}

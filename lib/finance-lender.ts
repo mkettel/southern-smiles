@@ -7,6 +7,7 @@ import { boundaries } from "./monthly-close";
 import { OWNER_BANK_PRACTICE } from "./owner-bank-stats";
 import { hasMazdaPlan, suggestedLoanPayment } from "./financial-loans";
 import { feedForChart } from "./finance-boundary";
+import { loanHandoff, isFinancingCost } from "./finance-loan-handoff";
 
 type Journal = ReturnType<typeof buildAccountantPackage>["journal"];
 type LoanMovement = {
@@ -20,9 +21,7 @@ type LoanMovement = {
   provisional: boolean;
 };
 const sumLines = (lines: Journal) => sum(lines.map((l) => l.debit_cents - l.credit_cents));
-const costLine = (l: Journal[number]) =>
-  accountClass(l.account_type) === "expense" &&
-  /\binterest\b|financ(?:e|ing) (?:fee|cost|charge)|loan fees/i.test(l.account_name);
+const costLine = (l: Journal[number]) => isFinancingCost(l.account_type, l.account_name);
 const clean = (name: string) =>
   name
     .trim()
@@ -425,6 +424,26 @@ export function lenderChecks(input: FinanceInput, src: LoansInput, period: strin
       amendments.map((a) => a.id),
     ]);
     const gap = tracker === null ? null : sum([ending, -tracker]);
+    const earliest = group[0]?.originated_on;
+    const handoff =
+      gap &&
+      baseline &&
+      closing >= baseline.through &&
+      matches.length === 1 &&
+      group.length === 1 &&
+      (!earliest || earliest <= baseline.through)
+        ? loanHandoff(
+            input,
+            ledger,
+            {
+              from: earliest && earliest > baseline.from ? earliest : baseline.from,
+              through: baseline.through,
+            },
+            matches[0].id,
+            activity,
+            src.payments,
+          )
+        : null;
     if (ending < 0) problems.add("Debit loan balance");
     if (statement && statement.basis !== basis) problems.add("Ledger changed after review");
     if (independent !== null && independent !== ending) problems.add("Lender principal differs");
@@ -461,6 +480,7 @@ export function lenderChecks(input: FinanceInput, src: LoansInput, period: strin
       ending,
       tracker,
       gap,
+      handoff,
       basis,
       statement,
       reportedCost,

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { basicBooks, account, entry, line } from "./testing/close-books";
+import { basicBooks, account, entry, line, sourceAccount } from "./testing/close-books";
+import type { QuickBooksBaseline } from "./quickbooks-baseline";
 import { uid, pid, owner, practiceDb, migration } from "./testing/practice-db";
 import { lenderChecks } from "./finance-lender";
 import { type LoansInput, type LenderReview } from "./finance-lender-source";
@@ -102,6 +103,94 @@ function fixture(principal = 9000, cost = 1000) {
   });
   return { i, l, src, check, review };
 }
+
+function historical() {
+  const { i, src, check } = fixture();
+  const b = i.sources[0].document as QuickBooksBaseline;
+  b.bookkeepingAccounts.push(
+    sourceAccount("Loan - fixture", "Long Term Liabilities", "legacy"),
+    sourceAccount("Interest Expense", "Expenses", "expense"),
+  );
+  b.entries.push(entry(71, "2026-06-10"));
+  b.lines.push(
+    line(72, 71, "qb:cash", -9800),
+    line(73, 71, "qb:legacy", 8500),
+    line(74, 71, "qb:expense", 1300),
+  );
+  b.closingBalances = { "qb:cash": 200, "qb:legacy": 8500, "qb:expense": 1300, "qb:equity": -10000 };
+  b.expectedLineCount = b.lines.length;
+  b.expectedEntryCount = b.entries.length;
+  src.loans[0].originated_on = "2026-01-01";
+  i.transactions.push({
+    ...i.transactions[1],
+    id: uid(75),
+    provider_transaction_id: "prior",
+    transaction_date: "2026-06-10",
+    amount_cents: 10000,
+  });
+  src.payments.push({
+    ...src.payments[0],
+    id: uid(76),
+    financial_transaction_id: uid(75),
+    journal_entry_id: null,
+    payment_date: "2026-06-09",
+    total_cents: 10000,
+    principal_cents: 8100,
+    interest_cents: 1900,
+    fee_cents: 0,
+  });
+  return { i, b, src, check };
+}
+test("imported payment differences use settled cash, not the lender-effective day, without altering current activity", () => {
+  const { i, src, check } = historical();
+  const version = JSON.stringify({ i, src });
+  const g = check(),
+    prior = g.handoff!;
+  assert.equal(prior.matched, 1);
+  assert.equal(prior.differences[0].date, "2026-06-10");
+  assert.equal(prior.differences[0].effective, "2026-06-09");
+  assert.deepEqual(prior.imported, { cash: 9800, principal: 8500, cost: 1300 });
+  assert.deepEqual(prior.recorded, { cash: 10000, principal: 8100, cost: 1900 });
+  assert.deepEqual(prior.delta, { cash: 200, principal: -400, cost: 600 });
+  assert.equal(g.movements.length, 1);
+  assert.equal(g.monthlyCost, 1000);
+  assert.equal(g.ytdCost, 2300);
+  assert.equal(g.control.status, "open");
+  assert.equal(JSON.stringify({ i, src }), version);
+  assert.deepEqual(check("2027-01").handoff, prior);
+  src.loans[0].originated_on = "2026-09-01";
+  assert.equal(check().handoff, null);
+});
+test("shared, pending, removed or inconsistent earlier items never explain a gap", () => {
+  for (const update of [
+    { pending: true },
+    { is_removed: true },
+    { currency_code: "CAD" },
+    { amount_cents: 9900 },
+    { account_id: null },
+    { transaction_date: "2026-06-09" },
+  ]) {
+    const { i, check } = historical();
+    Object.assign(i.transactions[2], update);
+    const h = check().handoff!;
+    assert.equal(h.matched, 0);
+    assert.equal(h.unpairedImports, 1);
+    assert.equal(h.unpairedTracker, 1);
+  }
+  const { src, check } = historical();
+  src.payments.push({ ...src.payments[1], id: uid(77) });
+  assert.equal(check().handoff!.matched, 0);
+  assert.equal(check().handoff!.unpairedTracker, 2);
+  const other = historical();
+  other.b.entries.push(entry(78, "2026-06-10"));
+  other.b.lines.push(line(79, 78, "qb:cash", -100), line(80, 78, "qb:legacy", 100));
+  other.b.expectedEntryCount++;
+  other.b.expectedLineCount += 2;
+  other.b.closingBalances["qb:cash"] -= 100;
+  other.b.closingBalances["qb:legacy"] += 100;
+  assert.equal(other.check().handoff!.unpairedImports, 2);
+  assert.equal(other.check().handoff!.matched, 0);
+});
 
 test("independent year-end evidence is required, content bound and mismatch sensitive", () => {
   const { check, review, src, i } = fixture();

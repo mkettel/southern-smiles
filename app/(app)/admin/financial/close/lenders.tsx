@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { LoanCheck, LoanGroup } from "@/lib/finance-lender";
 import { money, stamp } from "@/lib/finance-display";
 import { LenderForm } from "./lender-form";
+import { HandoffBreakdown } from "./handoff-breakdown";
 
 function Detail({ g, revision }: { g: LoanGroup; revision: number }) {
   const ctx = { account: g.id, basis: g.basis, period: g.period, revision };
@@ -39,6 +40,7 @@ function Detail({ g, revision }: { g: LoanGroup; revision: number }) {
           ))}
         </dl>
         {g.issues.length > 0 && <p className="text-amber-800 dark:text-amber-300">{g.issues.join(" · ")}</p>}
+        {g.handoff && <HandoffBreakdown comparison={g.handoff} />}
         {g.movements.length > 0 && (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[38rem] text-right tabular-nums [&_td]:px-1 [&_td]:py-1">

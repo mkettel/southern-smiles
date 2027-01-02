@@ -35,6 +35,13 @@ $$;
 revoke all on function public.period_is_protected(uuid,date) from public,anon,authenticated;
 grant execute on function public.period_is_protected(uuid,date) to service_role;
 
+-- Closed by default. The adjustment migration can authorize a new
+-- journal during its own atomic posting, never a rewrite of an old one.
+create function public.finance_posting_adjustment(tenant uuid, entry_id uuid) returns boolean
+language sql security invoker set search_path = '' as $$ select false $$;
+revoke all on function public.finance_posting_adjustment(uuid,uuid) from public,anon,authenticated;
+grant execute on function public.finance_posting_adjustment(uuid,uuid) to service_role;
+
 -- Check both dates of moves and both sides of references. Keep provider
 -- corrections visible to reconciliation, but never rewrite the posted entry.
 create function public.guard_practice_ledger() returns trigger
@@ -125,6 +132,11 @@ begin
     end if;
     locked:=(d is not null and public.period_is_protected(tenant,d))
       or (txn_date is not null and public.period_is_protected(tenant,txn_date));
+    if locked and tg_op='INSERT' and tg_table_name in ('accounting_journal_entries','accounting_journal_lines')
+      and public.finance_posting_adjustment(tenant,case when tg_table_name='accounting_journal_entries'
+        then (item->>'id')::uuid else (item->>'journal_entry_id')::uuid end) then
+      locked:=false;
+    end if;
     if locked then
       raise exception using errcode='P7001', message='Protected period: use an approved adjustment';
     end if;

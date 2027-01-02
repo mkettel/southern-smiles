@@ -108,9 +108,9 @@ export async function FinancialWorkspaceShell({
           ))}
         </nav>
       </header>
-      {admin && active !== "recovery" && recovery?.history.length && recovery.alerts.length > 0 ?
+      {admin && active !== "recovery" && (!recovery || recovery.alerts.length > 0) ?
         <Link href="/admin/financial/recovery" role="alert" className="mb-4 block border-l-2 border-amber-500 px-3 text-sm">
-          {recovery.alerts[0]} <span className="underline">View recovery history</span>
+          {recovery?.alerts[0] ?? "Backup status unavailable."} <span className="underline">View recovery history</span>
         </Link> : null}
       {children}
     </div>

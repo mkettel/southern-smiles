@@ -1,17 +1,9 @@
 import { capture, type Source } from "./source";
-import { readLedger } from "./restore";
-import { bankSchema, feedSchema, inspectLedger, linkSchema } from "../../lib/finance-integrity";
+import { readFinanceInput } from "./snapshot-input";
+export { readFinanceInput } from "./snapshot-input";
+import { inspectLedger } from "../../lib/finance-integrity";
 import { cashFlowToday } from "../../lib/financial-cash-flow";
 
-export function readFinanceInput(data: Source["data"]) {
-  return {
-    ledger: readLedger(data),
-    sources: JSON.parse(data.accounting_source_baselines),
-    transactions: feedSchema.array().parse(JSON.parse(data.financial_transactions)),
-    accounts: bankSchema.array().parse(JSON.parse(data.financial_accounts)),
-    links: linkSchema.array().parse(JSON.parse(data.accounting_transaction_links)),
-  };
-}
 export function audit(source: Source) {
   const input = readFinanceInput(source.data);
   const today = cashFlowToday(new Date(source.captured));

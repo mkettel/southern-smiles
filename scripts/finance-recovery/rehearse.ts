@@ -8,10 +8,13 @@ import {
   payloadSql,
   anchorSql,
   parseAnchor,
+  requireReleaseScope,
   type Source,
 } from "./source";
 import { restore, reportFingerprints } from "./restore";
 import { prepare, verifyArchive } from "./archive";
+import { exerciseRelease } from "./exercise";
+import { cashFlowToday } from "../../lib/financial-cash-flow";
 
 // Explicit list. Only reviewed project files run on the throwaway database.
 // Never execute a function, expression or SQL statement supplied by an archive.
@@ -46,6 +49,7 @@ async function readback(db: PGlite, original: Source): Promise<Source> {
     connectionStates: original.connectionStates,
   };
   verifySource(migrated);
+  requireReleaseScope(migrated.catalog);
   for (const part of original.manifest)
     if (!migrated.manifest.some((m) => m.name === part.name && m.n === part.n && m.hash === part.hash))
       throw Error("Original changed");
@@ -96,12 +100,18 @@ async function inspectRelease(source: Source, db: PGlite, progress: Stage) {
     await db.exec("rollback");
   }
   if (!blocked) throw Error("Protected edit did not fail");
+  await exerciseRelease(
+    db,
+    JSON.parse(source.data.accounting_source_baselines),
+    cashFlowToday(new Date(source.captured)),
+    progress,
+  );
   progress("new schema capture");
   return readback(db, source);
 }
 
 export async function rehearse(source: Source, progress: Stage = () => {}) {
-  if (source.data.financial_recovery_events) throw Error("Requires pre-release database");
+  requireReleaseScope(source.catalog, true);
   const baseline = reportFingerprints(source.data, source.captured, source.connectionStates);
   let migrated: Source | undefined;
   progress("initial restore");
@@ -126,6 +136,8 @@ export async function rehearse(source: Source, progress: Stage = () => {}) {
     rows: after.rows,
     foreignKeys: after.foreignKeys,
     protectedEdit: "blocked",
+    adjustmentCycle: "approved, reproduced and reversed inside rollback",
+    denied: ["non-service role", "invalid actor", "stale revision", "early post", "replay", "rewrite"],
     unchangedReports: true,
     posted: after.postedEntries,
     packages: after.packages,

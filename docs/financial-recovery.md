@@ -94,6 +94,16 @@ disk and a restore of the source data, **not** possession of the private key.
 Retain trusted checksums separately. No automatic deletion. Do not treat
 a receipt stored beside its archive as proof of provenance.
 
+For the single safety copy **before** applying any of these migrations,
+use `backup --before-upgrade` with the same key controls. This explicitly
+requires the old inventory, never publishes its receipt and is not a
+nightly command. Do not start the migration if the copy was not preserved
+and verified. After upgrading, use the normal command. It requires all
+release tables and the key and report fields. A half-applied migration,
+unassignable weekly balance snapshot or unreviewed connection column
+stops acceptance. Older archives can still be opened offline. Perform a
+new restore with the upgraded inventory even when the key is unchanged.
+
 Exit 0 = checked; 1 = failed; 2 = partial or attention required. A successful
 first backup still requires matching offline recovery proof. Investigate failure stage in
 the receipt. Check local disk, access, CLI identity and network before
@@ -243,7 +253,12 @@ From the reviewed release checkout on an authorized read-only host use
 `node --import tsx scripts/finance-recovery/rehearse.ts` before the first
 rollout only. It reads a scoped snapshot and runs only the explicit project
 migration list in memory. It checks grants on the new tables, attempts a
-protected edit in a transaction that always rolls back, captures the new
+protected edit in a transaction that always rolls back, checks role,
+actor, stale preview, approval, replay and rewrite denials and posts then
+reverses a synthetic journal **inside a rollback-only transaction**. Only
+explicitly reviewed defaults for the test inserts are installed in that
+transaction, never captured schema expressions. Both persisted previews,
+evidence, totals and attributed history must match. It captures the new
 schema, checks every original table's digest, restores a second time and
 compares the accounting outputs. It does not deploy, replay the original
 Auth system, restore the application runtime or prove access to missing

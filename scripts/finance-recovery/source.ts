@@ -61,6 +61,46 @@ const optional = [
   "accounting_invoice_files",
 ];
 const roots = ["practices", "profiles"];
+// New captures may not silently omit a deployed table. Archive readers must
+// still understand the earlier schema during a real recovery.
+export function requireReleaseScope(catalog: Catalog, beforeUpgrade = false) {
+  const names = catalog.map((t) => t.name);
+  tableList(names);
+  const included = optional.filter((name) => names.includes(name));
+  if (included.length !== (beforeUpgrade ? 0 : optional.length))
+    throw Error("Unexpected finance release inventory");
+  if (
+    !beforeUpgrade &&
+    !catalog.some(
+      (t) =>
+        t.name === "financial_recovery_events" &&
+        ["key_sha256", "report_sha256"].every((key) => t.columns.some((c) => c.name === key)),
+    )
+  )
+    throw Error("Incomplete receipt schema");
+}
+
+// Check column drift before any connection rows are read by the host.
+const connectionColumns = new Set([
+  "id",
+  "practice_id",
+  "provider",
+  "provider_item_id",
+  "access_token_ciphertext",
+  "institution_id",
+  "institution_name",
+  "status",
+  "consent_expiration_time",
+  "last_synced_at",
+  "last_error",
+  "created_by",
+  "created_at",
+  "updated_at",
+  "transactions_cursor",
+  "transactions_status",
+  "transactions_last_synced_at",
+  "transactions_last_error",
+]);
 export const inventory = `select coalesce(json_agg(tablename order by tablename),'[]')::text as names
   from pg_tables where schemaname='public' and tablename ~
   '^(accounting_|bill|bookkeeping_|cherry_financing|financial_|loan_|overhead_|owner_bank|supply_|payroll_|fixed_asset|reconciliation_)'`;
@@ -280,11 +320,14 @@ export function anchorSql(names: string[]) {
   // A single MVCC snapshot fixes every table hash and count, plus the catalog.
   // Large results travel in smaller requests but must match that exact instant.
   return `with parts as (${names.map(payloadSql).join(" union all ")})
-    select meta.*, (select json_agg(json_build_object('name',name,'n',n,'bytes',octet_length(payload),
+    select meta.*, (select n from parts where name='owner_bank_snapshots') =
+      (select count(*) from public.owner_bank_snapshots) as owner_snapshots_scoped,
+      (select json_agg(json_build_object('name',name,'n',n,'bytes',octet_length(payload),
       'hash',encode(sha256(payload),'hex')) order by name)::text from parts) as manifest
       from (${catalogQuery(names)}) meta`;
 }
 export function parseAnchor(names: string[], anchor: Record<string, unknown>) {
+  if (anchor.owner_snapshots_scoped !== true) throw Error("Unassigned owner bank snapshots");
   if (tableList(JSON.parse(String(anchor.names))).join(",") !== names.join(","))
     throw Error("Concurrent migration");
   const manifest = z.array(digest).parse(JSON.parse(String(anchor.manifest)));
@@ -297,6 +340,9 @@ export function parseAnchor(names: string[], anchor: Record<string, unknown>) {
     connectionStates: connectionSchema.parse(JSON.parse(String(anchor.connection_states))),
   };
 
+  const connections = meta.catalog.find((t) => t.name === "financial_connections");
+  if (!connections || connections.columns.some((c) => !connectionColumns.has(c.name)))
+    throw Error("Review new connection fields before capture");
   return { ...meta, manifest };
 }
 

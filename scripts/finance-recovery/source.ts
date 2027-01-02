@@ -152,7 +152,7 @@ function catalogQuery(names: string[]) {
     (select coalesce(jsonb_agg(jsonb_build_object('definition',pg_get_functiondef(p.oid),
       'grants',p.proacl::text[]) order by p.oid),'[]')::text from pg_proc p
       where p.pronamespace='public'::regnamespace and p.prokind in ('f','p')
-      and (p.proname ~ '(financial|accounting|bookkeeping|journal|loan|fundbox|owner_bank|supply|adjustment|payroll|balance|transfer|close_period|is_admin|get_practice_id)'
+      and (p.proname ~ '(finance_|period_is_protected|financial|accounting|bookkeeping|journal|loan|fundbox|owner_bank|supply|adjustment|payroll|balance|transfer|close_period|is_admin|get_practice_id|post_named_card_pairs)'
        or p.oid in (select tgfoid from pg_trigger where tgrelid in
         (select oid from pg_class where relnamespace='public'::regnamespace and relname in (${list})) and not tgisinternal))) as routines,
     (${inventory}) as names,current_setting('server_version') as version,

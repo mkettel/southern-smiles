@@ -93,7 +93,7 @@ export async function practiceLedger(db: AdminDb): Promise<FinanceInput> {
     practiceRows(
       db,
       "financial_transactions",
-      "id,practice_id,account_id,provider_transaction_id,connection_id,transaction_date,amount_cents,name,review_status,review_note,bookkeeping_account_id,pending,is_removed,currency_code",
+      "id,practice_id,account_id,provider_transaction_id,connection_id,transaction_date,amount_cents,name,original_description,review_status,review_note,bookkeeping_account_id,pending,is_removed,currency_code",
       feedSchema,
     ),
     practiceRows(

@@ -18,6 +18,7 @@ export const feedSchema = owned.extend({
   transaction_date: z.iso.date(),
   amount_cents: z.number().int(),
   name: z.string(),
+  original_description: z.string().nullable().optional(),
   review_status: z.string(),
   review_note: z.string().nullable(),
   bookkeeping_account_id: id.nullable(),

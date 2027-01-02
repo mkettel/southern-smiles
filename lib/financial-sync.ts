@@ -22,6 +22,7 @@ import {
 import { getPlaidApiErrorDetails, getPlaidClient } from "@/lib/plaid-client";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { runCardMatcher } from "@/lib/run-card-matcher";
+import { OWNER_BANK_PRACTICE } from "@/lib/owner-bank-stats";
 
 type AdminClient = ReturnType<typeof createAdminClient>;
 
@@ -315,6 +316,10 @@ async function autoApproveImportedTransactions({
 
   const eligibleTransactions = (transactions ?? []).filter((transaction) =>
     transaction.account_id &&
+    // A direct deposit, insurance or tax debit may fund a prior period.
+    !(practiceId === OWNER_BANK_PRACTICE && /\bADP\s+(TAX|EEPAY)\b/i.test(
+      [transaction.name,transaction.original_description,transaction.merchant_name,transaction.counterparty_name].join(" "),
+    )) &&
     isAutoApprovalEligibleTransaction(transaction as Pick<
       FinancialTransaction,
       "amount_cents" | "pending" | "name" | "merchant_name" | "counterparty_name" | "original_description"
@@ -356,7 +361,7 @@ async function autoApproveImportedTransactions({
     });
     // A late arrival in a protected month stays in review. Do not roll
     // back an unrelated feed cursor or bypass other posting errors.
-    if (error?.code === "P7001") continue;
+    if (error?.code === "P7001" || error?.code === "P7003") continue;
     if (error) throw new Error(error.message);
   }
 }

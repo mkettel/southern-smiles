@@ -14,11 +14,12 @@ import {
 import { restore, reportFingerprints } from "./restore";
 import { prepare, verifyArchive } from "./archive";
 import { exerciseRelease } from "./exercise";
+import { releaseCheckSql, releaseStatus } from "./release-check";
 import { cashFlowToday } from "../../lib/financial-cash-flow";
 
 // Explicit list. Only reviewed project files run on the throwaway database.
 // Never execute a function, expression or SQL statement supplied by an archive.
-const release = [
+export const release = [
   "20270102062711_financial_recovery_events.sql",
   "20270102063427_practice_ledger_guardrails.sql",
   "20270102064350_practice_adjustments.sql",
@@ -29,6 +30,7 @@ const release = [
   "20270102073740_practice_invoice_files.sql",
   "20270102074306_practice_recovery_key.sql",
   "20270102081651_practice_bank_line_evidence.sql",
+  "20270102082412_practice_feed_guard.sql",
 ];
 
 async function readback(db: PGlite, original: Source): Promise<Source> {
@@ -69,23 +71,25 @@ async function inspectRelease(source: Source, db: PGlite, progress: Stage) {
     progress(file);
     await db.exec(readFileSync(new URL("../../supabase/migrations/" + file, import.meta.url), "utf8"));
   }
-  progress("role protections");
-  const permissions = await db.query(
-    `select t.relname from pg_class t
- where t.relnamespace='public'::regnamespace and t.relkind='r'
- and t.relname=any($1::text[])
- and (not t.relrowsecurity or has_table_privilege('anon',t.oid,'select,insert,update,delete,truncate')
- or has_table_privilege('authenticated',t.oid,'select,insert,update,delete,truncate')
- or has_table_privilege('service_role',t.oid,'update,delete,truncate'))`,
-    [
-      (
-        await db.query<{ tablename: string }>("select tablename from pg_tables where schemaname='public'")
-      ).rows
-        .map((r) => r.tablename)
-        .filter((n) => !Object.hasOwn(source.data, n)),
-    ],
-  );
-  if (permissions.rows.length) throw Error("Invalid grant");
+  progress("release inventory");
+  const checks = releaseStatus((await db.query(releaseCheckSql)).rows);
+  if (checks.status !== "installed") {
+    progress("release inventory: " + [...checks.missing, ...checks.invalid].join(", "));
+    throw Error("Missing release controls");
+  }
+  progress("disabled guard detection");
+  await db.exec("begin");
+  try {
+    await db.exec("alter table public.financial_connections disable trigger practice_feed_gate");
+    const broken = releaseStatus((await db.query(releaseCheckSql)).rows);
+    if (
+      broken.status !== "incomplete" ||
+      broken.invalid[0] !== "trigger:financial_connections.practice_feed_gate"
+    )
+      throw Error("Disabled trigger not detected");
+  } finally {
+    await db.exec("rollback");
+  }
   progress("closed period lock");
   // This connection only exists inside PGlite. Even a successful update is rolled back.
   await db.exec("begin;set local role service_role");
@@ -132,6 +136,7 @@ export async function rehearse(source: Source, progress: Stage = () => {}) {
     throw Error("Reports changed");
   return {
     migrations: release.length,
+    catalog: "installed; disabled trigger detected inside rollback",
     tablesBefore: before.tables,
     tablesAfter: after.tables,
     rows: after.rows,

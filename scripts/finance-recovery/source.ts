@@ -48,7 +48,7 @@ export const core = [
   "supply_invoice_events",
   "supply_workspaces",
 ];
-const optional = [
+export const releaseTables = [
   "financial_recovery_events",
   "accounting_adjustments",
   "accounting_adjustment_events",
@@ -66,8 +66,8 @@ const roots = ["practices", "profiles"];
 export function requireReleaseScope(catalog: Catalog, beforeUpgrade = false) {
   const names = catalog.map((t) => t.name);
   tableList(names);
-  const included = optional.filter((name) => names.includes(name));
-  if (included.length !== (beforeUpgrade ? 0 : optional.length))
+  const included = releaseTables.filter((name) => names.includes(name));
+  if (included.length !== (beforeUpgrade ? 0 : releaseTables.length))
     throw Error("Unexpected finance release inventory");
   if (
     !beforeUpgrade &&
@@ -112,18 +112,26 @@ const connectionColumns = new Set([
   "transactions_last_synced_at",
   "transactions_last_error",
 ]);
+export const redacted = "RECONNECT_REQUIRED_NO_SECRETS";
+// Use an allowlist in SQL as well as a catalog check. A new field added
+// between the anchor and a page read must never reach the backup host.
+const safeConnection = `(select jsonb_object_agg(k, case
+    when k='access_token_ciphertext' then to_jsonb('${redacted}'::text)
+    when k='status' then to_jsonb('reconnect_required'::text)
+    when k in ('transactions_cursor','last_error','transactions_last_error') then 'null'::jsonb
+    else v end) from jsonb_each(to_jsonb(t)) as x(k,v)
+    where k in (${[...connectionColumns].map((key) => "'" + key + "'").join(",")}))`;
 export const inventory = `select coalesce(json_agg(tablename order by tablename),'[]')::text as names
   from pg_tables where schemaname='public' and tablename ~
   '^(accounting_|bill|bookkeeping_|cherry_financing|financial_|loan_|overhead_|owner_bank|supply_|payroll_|fixed_asset|reconciliation_)'`;
 
 export function tableList(names: string[]) {
-  const unknown = names.filter((n) => !core.includes(n) && !optional.includes(n));
+  const unknown = names.filter((n) => !core.includes(n) && !releaseTables.includes(n));
   const missing = core.filter((n) => !names.includes(n));
   if (unknown.length || missing.length) throw Error("Finance table inventory changed; review coverage");
-  return [...roots, ...core, ...optional.filter((n) => names.includes(n))];
+  return [...roots, ...core, ...releaseTables.filter((n) => names.includes(n))];
 }
 
-export const redacted = "RECONNECT_REQUIRED_NO_SECRETS";
 function scope(name: string) {
   switch (name) {
     case "practices":
@@ -141,15 +149,14 @@ function scope(name: string) {
 }
 
 export function payloadSql(name: string) {
-  if (![...roots, ...core, ...optional].includes(name)) throw Error("Unexpected table");
+  if (![...roots, ...core, ...releaseTables].includes(name)) throw Error("Unexpected table");
   const fields =
     name === "profiles"
       ? "jsonb_build_object('id',t.id,'practice_id',t.practice_id)"
       : name === "practices"
         ? "jsonb_build_object('id',t.id)"
         : name === "financial_connections"
-          ? `(to_jsonb(t) - 'access_token_ciphertext' - 'transactions_cursor'
-      || jsonb_build_object('access_token_ciphertext','${redacted}','transactions_cursor',null,'status','reconnect_required'))`
+          ? safeConnection
           : "to_jsonb(t)";
   const order = (primary[name] ?? "id")
     .split(",")

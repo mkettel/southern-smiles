@@ -21,7 +21,7 @@ receipts, database dumps or live invoice fixtures in Git.
 - Captures the ledgers including voids, source versions, links, approvals,
   vendor and automatic rules, accounts, bank readings, loans, bills, overhead,
   invoice events and purchasing workspace. Identity parents are ID-only stubs;
-  access tokens and cursors are deliberately excluded and financial connections
+  access tokens, cursors and provider error messages are excluded and financial connections
   marked for reconnection. Use the separate identity recovery process for
   real users. This does not synthesize an audit history that was never kept.
 - Invoice metadata alone is **partial**. Apply the invoice files migration
@@ -249,10 +249,21 @@ can use these verified rows for a separate clean rebuild as described above.
 
 ## Pre-migration rehearsal
 
+Run `node --import tsx scripts/finance-recovery/release-check.ts` first.
+This uses a pinned, read-only catalog query. A first rollout expects
+`not installed` (exit 2). `incomplete` (exit 2) lists missing or invalid
+controls; stop and investigate instead of applying a partial set twice.
+Exit 1 means the check itself failed. Repeat after the migrations:
+require `installed` (exit 0) before relying on the practice writes.
+The catalog checks cover the new tables, key columns, enabled triggers,
+role grants and RPC signatures; they do not prove function bodies or the
+deployed UI match this checkout. Compare deployed revisions separately.
+
 From the reviewed release checkout on an authorized read-only host use
 `node --import tsx scripts/finance-recovery/rehearse.ts` before the first
 rollout only. It reads a scoped snapshot and runs only the explicit project
-migration list in memory. It checks grants on the new tables, attempts a
+migration list in memory. It checks the same release inventory, confirms
+a temporarily disabled feed guard is detected inside a rollback, attempts a
 protected edit in a transaction that always rolls back, checks role,
 actor, stale preview, approval, replay and rewrite denials and posts then
 reverses a synthetic journal **inside a rollback-only transaction**. Only

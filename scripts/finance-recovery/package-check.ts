@@ -1,37 +1,19 @@
 import { capture } from "./source";
-import { readFinanceInput } from "./audit";
-import { parseLoans } from "../../lib/finance-lender-source";
-import { readingSchema, resolutionSchema } from "../../lib/practice-close";
-import { status, owner, version } from "../../lib/practice-evidence";
-import { payrollSchema } from "../../lib/finance-payroll";
-import { buildReports, docSchema, reportDates, type PackageInput } from "../../lib/finance-package";
-import { savedAdjustment } from "../../lib/finance-adjustments";
-import { assetRecord } from "../../lib/finance-assets";
+import { buildReports, reportDates } from "../../lib/finance-package";
+import { packageInput } from "./snapshot-input";
+export { packageInput } from "./snapshot-input";
 import { excelFile, csvBundle } from "../../lib/finance-download";
 import { summaryPdf } from "../../lib/finance-pdf";
 import { unzipSync } from "fflate";
 
-export function packageInput(data: Record<string, string>): PackageInput {
-  const rows = (key: string) => JSON.parse(data[key] ?? "[]");
-  return {
-    input: readFinanceInput(data),
-    assets: assetRecord.array().parse(rows("accounting_fixed_assets")),
-    adjustments: savedAdjustment.array().parse(rows("accounting_adjustments")),
-    docs: docSchema.array().parse(rows("accounting_adjustment_files")),
-    evidence: {
-      readings: readingSchema.array().parse(rows("financial_balance_snapshots")),
-      resolutions: resolutionSchema.array().parse(rows("accounting_close_resolutions")),
-      versions: version.array().parse(rows("financial_close_versions")),
-      accounts: owner.array().parse(rows("financial_accounts")),
-      connections: status.array().parse(rows("financial_connections")),
-      loanHistory: parseLoans(data),
-      payrollHistory: payrollSchema.array().parse(rows("accounting_payroll_runs")),
-    },
-  };
-}
-export async function packageCheck(data: Record<string, string>, start: string, end: string) {
+export async function packageCheck(
+  data: Record<string, string>,
+  start: string,
+  end: string,
+  states?: import("./source").Source["connectionStates"],
+) {
   const p = buildReports(
-    packageInput(data),
+    packageInput(data, states),
     reportDates(start, end),
     JSON.parse(data.accounting_change_history ?? "[]").length,
   );
@@ -62,7 +44,10 @@ if (process.argv[1]?.endsWith("/package-check.ts")) {
   const [start, end] = process.argv.slice(2);
   reportDates(start, end);
   Promise.resolve()
-    .then(() => packageCheck(capture().data, start, end))
+    .then(() => {
+      const s = capture();
+      return packageCheck(s.data, start, end, s.connectionStates);
+    })
     .then((summary) => console.log(JSON.stringify(summary)))
     .catch((e) => {
       console.error("No verified package", e instanceof Error ? e.name : "Error");

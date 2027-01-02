@@ -41,6 +41,10 @@ receipts, database dumps or live invoice fixtures in Git.
 - PostgreSQL in memory (PGlite) loads typed rows, re-creates PKs, uniques and
   foreign keys, checks every table hash, posted journal balance, baseline,
   signoffs, loan history, annual trial balances, P&L and balance sheet results.
+  With an active source it also verifies all accountant worksheets for every
+  completed month through the latest complete year or year to date. Original
+  feed statuses are kept in a non-secret sidecar for reporting only. Financial
+  connection records themselves always require reconnection after a recovery.
   It never executes captured routines, triggers, defaults, RLS, grants or
   check expressions. Use reviewed source migrations in a clean staging project
   for a full application recovery, not a raw replay of stored SQL.
@@ -65,6 +69,8 @@ secret manager or a private env file (0600) outside the repo:
   Board's existing server credentials. Only then is SUPABASE_SERVICE_ROLE_KEY
   needed for the aggregate status insert. No client credentials or public
   endpoints can post receipts. Offline tests need no write permission.
+  Apply both recovery migrations before publishing status. The service key
+  never belongs on the offline restore computer.
 
 Run from the checkout with the config supplied by the operator:
 
@@ -96,6 +102,15 @@ do not appear there. Alerts are in-app, not external messages.
    `FINANCE_EXPECTED_SHA256="$TRUSTED_DIGEST" node --import tsx scripts/finance-recovery/run.ts restore "$ARCHIVE"`.
    Set FINANCE_RECOVERY_DIR separately for the receipt. Keep the private
    key off the backup host. Validate the second copy independently once authorized.
+   Restore and drill never publish. To attest a restore, transfer its small
+   aggregate JSON receipt only; verify its printed digest independently on
+   the trusted online host. After approval, run
+   `FINANCE_RECEIPT_SHA256="$PIN" node --env-file="$CONFIG" --import tsx scripts/finance-recovery/publish-restore.ts "$RECEIPT"`.
+   The restored archive, captured date, counts, public-key thumbprint and
+   accounting report digest must match a verified backup on record. Re-test
+   after any key change. Fingerprints displayed on receipts are SHA-256 over
+   DER SPKI, not the deployment pin over the exact PEM file. The dashboard
+   reads 180 recent runs and fails closed if a matching pair ages out.
 3. After a successful retained-key test, configure the example launchd plist
    under scripts/finance-recovery on an always-available Mac. Substitute
    absolute checkout, node, config and private directory paths, XML-escaped.
@@ -116,3 +131,15 @@ do not appear there. Alerts are in-app, not external messages.
    statement fingerprints, document any post-snapshot deltas, verify access
    boundaries, and obtain owner approval before any switch or bank reconnection.
    Target four hours; the memory drill alone does not prove production RTO.
+
+## Pre-migration rehearsal
+
+From the reviewed release checkout on an authorized read-only host use
+`node --import tsx scripts/finance-recovery/rehearse.ts` before the first
+rollout only. It reads a scoped snapshot and runs only the explicit project
+migration list in memory. It checks grants on the new tables, attempts a
+protected edit in a transaction that always rolls back, captures the new
+schema, checks every original table's digest, restores a second time and
+compares the accounting outputs. It does not deploy, replay the original
+Auth system, restore the application runtime or prove access to missing
+attachments. Review the reported missing count even on an exit of 0.

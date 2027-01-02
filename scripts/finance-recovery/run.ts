@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { recoveryEvent, type RecoveryEvent } from "../../lib/finance-recovery";
-import { capture, practice, project, sha } from "./source";
+import { publishReceipt, recoveryKeyId } from "./receipts";
+import { capture, sha } from "./source";
 import { invoiceReader, openArchive, prepare, seal, type Archive } from "./archive";
 import { restore } from "./restore";
 
@@ -15,6 +16,7 @@ let step: RecoveryEvent["step"] = "config";
 let result: Awaited<ReturnType<typeof restore>> | undefined;
 let archive: Archive | undefined;
 let checksum: string | null = null;
+let keyId: string | null = null;
 let canWrite = false;
 function privateDirectory() {
   if (
@@ -54,7 +56,9 @@ async function run() {
     checksum = sha(encrypted);
     if (checksum !== process.env.FINANCE_EXPECTED_SHA256) throw Error("Storage checksum mismatch");
     step = "decrypt";
-    archive = await openArchive(encrypted, fs.readFileSync(0, "utf8"));
+    const key = fs.readFileSync(0, "utf8");
+    keyId = recoveryKeyId(key);
+    archive = await openArchive(encrypted, key);
     step = "restore";
     result = await restore(archive.source);
   } else {
@@ -70,6 +74,7 @@ async function run() {
       temporary?.publicKey ?? fs.readFileSync(process.env.FINANCE_PUBLIC_KEY_FILE ?? "", "utf8");
     if (!temporary && sha(publicKey) !== process.env.FINANCE_PUBLIC_KEY_SHA256)
       throw Error("Check public key fingerprint");
+    keyId = recoveryKeyId(publicKey);
     step = "capture";
     const source = capture();
     step = "documents";
@@ -103,6 +108,8 @@ async function record() {
     captured_at: archive?.source.captured ?? null,
     finished_at: new Date().toISOString(),
     archive_sha256: checksum,
+    key_sha256: keyId,
+    report_sha256: result ? sha(JSON.stringify(result)) : null,
     table_count: result?.tables ?? 0,
     row_count: result?.rows ?? 0,
     documents:
@@ -115,20 +122,12 @@ async function record() {
   const receipt = JSON.stringify({ id, ...event, checks: result }, null, 2);
   if (canWrite) store(id + ".json", receipt);
   console.log(receipt);
+  if (mode === "restore") console.log("Receipt SHA-256: " + sha(receipt));
   if (event.outcome !== "verified") process.exitCode = event.outcome === "partial" ? 2 : 1;
-  // Disabled for offline drills. Only aggregate receipts go to the dashboard.
-  if (process.env.FINANCE_PUBLISH_RECEIPT === "yes") {
-    const token = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!token) throw Error("No receipt destination");
-    const response = await fetch("https://" + project + ".supabase.co/rest/v1/financial_recovery_events", {
-      method: "POST",
-      redirect: "error",
-      signal: AbortSignal.timeout(15000),
-      headers: { apikey: token, Authorization: "Bearer " + token, "Content-Type": "application/json" },
-      body: JSON.stringify({ id, practice_id: practice, ...event }),
-    });
-    if (!response.ok) throw Error("Receipt failed");
-  }
+  // Restores and drills are offline. Their process never posts even if the
+  // operator reused an online configuration by mistake.
+  if (mode === "backup" && process.env.FINANCE_PUBLISH_RECEIPT === "yes")
+    await publishReceipt({ id, ...event });
 }
 
 run()

@@ -101,11 +101,17 @@ export default async function RecoveryPage() {
                     {event.row_count.toLocaleString()} rows
                   </p>
                   <p>
-                    {event.documents} documents restored · {event.missing_documents} missing
+                    {event.documents} documents checked · {event.missing_documents} missing
                   </p>
                   <p className="break-all font-mono text-xs">
                     SHA-256: {event.archive_sha256 ?? "Unavailable"}
                   </p>
+                  {event.key_sha256 && (
+                    <p className="break-all font-mono text-xs">Key fingerprint: {event.key_sha256}</p>
+                  )}
+                  {event.report_sha256 && (
+                    <p className="break-all font-mono text-xs">Report fingerprint: {event.report_sha256}</p>
+                  )}
                 </div>
               </details>
             ))}

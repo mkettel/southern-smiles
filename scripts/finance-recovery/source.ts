@@ -61,7 +61,7 @@ const optional = [
   "accounting_invoice_files",
 ];
 const roots = ["practices", "profiles"];
-const inventory = `select coalesce(json_agg(tablename order by tablename),'[]')::text as names
+export const inventory = `select coalesce(json_agg(tablename order by tablename),'[]')::text as names
   from pg_tables where schemaname='public' and tablename ~
   '^(accounting_|bill|bookkeeping_|cherry_financing|financial_|loan_|overhead_|owner_bank|supply_|payroll_|fixed_asset|reconciliation_)'`;
 
@@ -158,6 +158,8 @@ function catalogQuery(names: string[]) {
        or p.pronamespace=to_regnamespace('finance_private')
        or p.oid in (select tgfoid from pg_trigger where tgrelid in
         (select oid from pg_class where relnamespace='public'::regnamespace and relname in (${list})) and not tgisinternal))) as routines,
+    (select coalesce(jsonb_agg(jsonb_build_object('id',id,'status',status) order by id),'[]')::text
+      from public.financial_connections where practice_id='${practice}') as connection_states,
     (${inventory}) as names,current_setting('server_version') as version,
     to_char(transaction_timestamp() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as captured,
     pg_current_snapshot()::text as snapshot
@@ -171,7 +173,13 @@ const digest = z.object({
   hash: z.string().regex(/^[a-f0-9]{64}$/),
 });
 type Digest = z.infer<typeof digest>;
+const connectionSchema = z.array(
+  z
+    .object({ id: z.uuid(), status: z.enum(["active", "reconnect_required", "error", "disconnected"]) })
+    .strict(),
+);
 export type Source = {
+  connectionStates?: z.output<typeof connectionSchema>;
   captured: string;
   snapshot: string;
   version: string;
@@ -239,6 +247,12 @@ export function verifySource(s: Source) {
     }
   }
   if (s.manifest.find((d) => d.name === "practices")?.n !== 1) throw Error("Missing practice");
+  if (s.connectionStates) {
+    const states = connectionSchema.parse(s.connectionStates);
+    const ids = JSON.parse(s.data.financial_connections).map((c: { id: string }) => c.id);
+    if (states.length !== ids.length || states.some((c, i) => c.id !== ids[i]))
+      throw Error("Incomplete connection status evidence");
+  }
   for (const file of JSON.parse(s.data.accounting_adjustment_files ?? "[]")) {
     if (sha(Buffer.from(file.pdf_base64, "base64")) !== file.sha256)
       throw Error("Adjustment evidence checksum mismatch");
@@ -262,14 +276,15 @@ export function verifySource(s: Source) {
   }
 }
 
-export function capture(read: Reader = dbRead): Source {
-  const names = tableList(JSON.parse(String(read(inventory)[0]?.names)));
+export function anchorSql(names: string[]) {
   // A single MVCC snapshot fixes every table hash and count, plus the catalog.
   // Large results travel in smaller requests but must match that exact instant.
-  const [anchor] = read(`with parts as (${names.map(payloadSql).join(" union all ")})
+  return `with parts as (${names.map(payloadSql).join(" union all ")})
     select meta.*, (select json_agg(json_build_object('name',name,'n',n,'bytes',octet_length(payload),
       'hash',encode(sha256(payload),'hex')) order by name)::text from parts) as manifest
-      from (${catalogQuery(names)}) meta`);
+      from (${catalogQuery(names)}) meta`;
+}
+export function parseAnchor(names: string[], anchor: Record<string, unknown>) {
   if (tableList(JSON.parse(String(anchor.names))).join(",") !== names.join(","))
     throw Error("Concurrent migration");
   const manifest = z.array(digest).parse(JSON.parse(String(anchor.manifest)));
@@ -279,7 +294,17 @@ export function capture(read: Reader = dbRead): Source {
     snapshot: z.string().parse(anchor.snapshot),
     catalog: catalogSchema.parse(JSON.parse(String(anchor.catalog))),
     routines: z.string().parse(anchor.routines),
+    connectionStates: connectionSchema.parse(JSON.parse(String(anchor.connection_states))),
   };
+
+  return { ...meta, manifest };
+}
+
+export function capture(read: Reader = dbRead): Source {
+  const names = tableList(JSON.parse(String(read(inventory)[0]?.names)));
+  const [anchor] = read(anchorSql(names));
+  const meta = parseAnchor(names, anchor);
+  const { manifest } = meta;
   const data: Record<string, string> = {};
   const limit = 2_000_000;
   let queries: string[] = [],
@@ -311,7 +336,7 @@ export function capture(read: Reader = dbRead): Source {
   }
   flush();
   for (const [name, parts] of chunks) data[name] = Buffer.concat(parts).toString("utf8");
-  const snapshot: Source = { ...meta, manifest, data };
+  const snapshot: Source = { ...meta, data };
   verifySource(snapshot);
   return snapshot;
 }

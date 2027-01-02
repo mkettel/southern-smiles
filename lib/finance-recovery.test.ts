@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
+import { recoveryKeyId } from "../scripts/finance-recovery/receipts";
+import { verifiedReceipt } from "../scripts/finance-recovery/publish-restore";
 import {
   core,
   practice,
@@ -124,6 +126,8 @@ const ok: RecoveryEvent = {
   captured_at: "2027-01-01T13:00:00Z",
   finished_at: "2027-01-01T13:00:01Z",
   archive_sha256: "d".repeat(64),
+  key_sha256: "a".repeat(64),
+  report_sha256: "b".repeat(64),
   table_count: 30,
   row_count: 12,
   documents: 1,
@@ -148,6 +152,66 @@ test("temporary drills cannot satisfy backup and retained-key requirements", () 
     /failed/,
   );
 });
+test("a retained test has to match an actual recorded archive for the active public key", () => {
+  const restore = { ...ok, kind: "restore" as const };
+  for (const change of [
+    { key_sha256: "c".repeat(64) },
+    { archive_sha256: "1".repeat(64) },
+    { report_sha256: "3".repeat(64) },
+    { documents: 2 },
+    { row_count: 623 },
+    { finished_at: "2028-01-01T00:00:00Z" },
+  ]) {
+    assert.equal(recoveryHealth([ok, { ...restore, ...change }], now).test, undefined);
+  }
+  const newer = { ...ok, archive_sha256: "e".repeat(64), finished_at: "2027-01-01T13:00:30Z" };
+  assert.deepEqual(recoveryHealth([newer, ok, restore], now).alerts, []);
+  assert.equal(recoveryHealth([{ ...newer, key_sha256: "c".repeat(64) }, ok, restore], now).test, undefined);
+  assert.equal(recoveryHealth([ok, { ...restore, kind: "drill" }], now).test, undefined);
+});
+test("offline receipt transfer pins the file, strips unlisted fields and rechecks report hashes", () => {
+  const pair = keys();
+  assert.equal(recoveryKeyId(pair.privateKey), recoveryKeyId(pair.publicKey));
+  const checks = { tables: 30, rows: 12 };
+  const report = {
+    ...ok,
+    id: uid(39),
+    kind: "restore",
+    checks,
+    report_sha256: sha(JSON.stringify(checks)),
+    arbitrary: "not transmitted",
+  };
+  const body = Buffer.from(JSON.stringify(report));
+  const event = verifiedReceipt(body, sha(body));
+  assert.equal(Object.hasOwn(event, "checks"), false);
+  assert.equal(Object.hasOwn(event, "arbitrary"), false);
+  assert.throws(() => verifiedReceipt(body, "0".repeat(64)), /Untrusted/);
+  for (const change of [{ kind: "drill" }, { kind: "backup" }, { checks: {} }, { key_sha256: null }]) {
+    const altered = Buffer.from(JSON.stringify({ ...report, ...change }));
+    assert.throws(() => verifiedReceipt(altered, sha(altered)), /Invalid/);
+  }
+});
+test("connection evidence preserves original sync status but not bank credentials", () => {
+  const status = { id: uid(1), status: "active" as const };
+  const copy = fixture({
+    financial_connections: [
+      {
+        practice_id: practice,
+        id: status.id,
+        access_token_ciphertext: "RECONNECT_REQUIRED_NO_SECRETS",
+        transactions_cursor: null,
+        status: "reconnect_required",
+      },
+    ],
+  });
+  verifySource({ ...copy, connectionStates: [status] });
+  assert.throws(() => verifySource({ ...copy, connectionStates: [] }), /connection/);
+  assert.throws(() => verifySource({ ...copy, connectionStates: [{ ...status, id: uid(5) }] }), /connection/);
+  assert.throws(() =>
+    verifySource({ ...copy, connectionStates: [Object.assign({}, status, { token: "invalid" })] }),
+  );
+});
+
 test("status table only permits aggregate append and read by service role", async () => {
   const db = new PGlite();
   try {
@@ -155,6 +219,7 @@ test("status table only permits aggregate append and read by service role", asyn
       "create role anon; create role authenticated; create role service_role bypassrls; create table practices(id uuid primary key)",
     );
     await db.exec(readFileSync("supabase/migrations/20270102062711_financial_recovery_events.sql", "utf8"));
+    await db.exec(migration("20270102074306_practice_recovery_key"));
     const result = await db.query(`select rolname,
       has_table_privilege(rolname,'financial_recovery_events','select') as r,
       has_table_privilege(rolname,'financial_recovery_events','insert') as w,

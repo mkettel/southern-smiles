@@ -28,7 +28,7 @@ export const readRecovery = cache(async () => {
   const { data, error } = await supabase
     .from("financial_recovery_events")
     .select(
-      "kind,outcome,step,captured_at,finished_at,archive_sha256,table_count,row_count,documents,missing_documents,elapsed_ms",
+      "kind,outcome,step,captured_at,finished_at,archive_sha256,key_sha256,report_sha256,table_count,row_count,documents,missing_documents,elapsed_ms",
     )
     .eq("practice_id", practiceId)
     .order("finished_at", { ascending: false })

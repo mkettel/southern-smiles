@@ -7,6 +7,8 @@ import { capture, sha } from "./source";
 import { invoiceReader, openArchive, prepare, seal, type Archive } from "./archive";
 import { restore } from "./restore";
 import { collectWorkpapers } from "./workpapers";
+import { checkedLocal, maxCiphertext, privateFolder } from "./local-files";
+import { inspectVault, notifyLocal } from "./health";
 
 process.umask(0o077);
 const started = Date.now();
@@ -27,15 +29,9 @@ function privateDirectory() {
     directory.startsWith(process.cwd() + path.sep)
   )
     throw Error("Choose a private directory outside the repo");
-  fs.mkdirSync(directory, { mode: 0o700, recursive: true });
-  const stat = fs.lstatSync(directory);
-  if (
-    !stat.isDirectory() ||
-    stat.uid !== process.getuid?.() ||
-    (stat.mode & 0o077) !== 0 ||
-    fs.realpathSync(directory) !== directory
-  )
-    throw Error("Insecure recovery directory");
+  // A missing destination can mean a disconnected volume. Do not silently
+  // create its replacement or write a backup into another working copy.
+  privateFolder(directory);
   canWrite = true;
 }
 
@@ -54,9 +50,10 @@ async function run() {
     if (!input || !/^[a-f0-9]{64}$/.test(process.env.FINANCE_EXPECTED_SHA256 ?? ""))
       throw Error("Trusted checksum required");
     step = "storage";
-    const encrypted = fs.readFileSync(input, "utf8");
+    const encrypted = checkedLocal(input, process.env.FINANCE_EXPECTED_SHA256!, maxCiphertext).toString(
+      "utf8",
+    );
     checksum = sha(encrypted);
-    if (checksum !== process.env.FINANCE_EXPECTED_SHA256) throw Error("Storage checksum mismatch");
     step = "decrypt";
     const key = fs.readFileSync(0, "utf8");
     keyId = recoveryKeyId(key);
@@ -74,7 +71,11 @@ async function run() {
         : null;
     const publicKey =
       temporary?.publicKey ?? fs.readFileSync(process.env.FINANCE_PUBLIC_KEY_FILE ?? "", "utf8");
-    if (!temporary && sha(publicKey) !== process.env.FINANCE_PUBLIC_KEY_SHA256)
+    if (
+      !temporary &&
+      (!/^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END PUBLIC KEY-----\s*$/.test(publicKey) ||
+        sha(publicKey) !== process.env.FINANCE_PUBLIC_KEY_SHA256)
+    )
       throw Error("Check public key fingerprint");
     keyId = recoveryKeyId(publicKey);
     step = "capture";
@@ -153,4 +154,19 @@ run()
   .catch(() => {
     console.error("Could not record recovery status");
     process.exitCode = 1;
+  })
+  .finally(() => {
+    if (mode !== "backup") return;
+    if (canWrite) {
+      try {
+        const state = inspectVault(directory, "nightly");
+        console.log(JSON.stringify(state));
+        if (state.outcome === "failed") process.exitCode = 1;
+        if (state.outcome === "attention" && !process.exitCode) process.exitCode = 2;
+      } catch {
+        console.error("Local recovery inventory unavailable.");
+        process.exitCode = 1;
+      }
+    }
+    if (process.exitCode) notifyLocal(process.env.FINANCE_LOCAL_ALERTS);
   });

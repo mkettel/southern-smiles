@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { sha } from "./source";
+
+export const maxCiphertext = 768 * 1024 * 1024;
 
 // Only operator-selected, local, owner-only paths. The parent of a new
 // extraction must already be private; never reuse a directory or follow a link.
@@ -25,7 +28,7 @@ export function privateFolder(name: string, create = false) {
   return name;
 }
 
-export function readLocal(file: string, maxBytes: number) {
+function withRegular<T>(file: string, maxBytes: number, fn: (fd: number, size: number) => T) {
   if (!path.isAbsolute(file) || fs.realpathSync(file) !== file) throw Error("Unexpected file location");
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
   try {
@@ -39,12 +42,41 @@ export function readLocal(file: string, maxBytes: number) {
       stat.size > maxBytes
     )
       throw Error("Only private regular files are allowed");
-    const data = fs.readFileSync(fd);
-    if (data.length !== stat.size) throw Error("File changed");
-    return data;
+    const value = fn(fd, stat.size);
+    const end = fs.fstatSync(fd);
+    if (stat.ctimeMs !== end.ctimeMs || stat.size !== end.size || fs.lstatSync(file).ino !== end.ino)
+      throw Error("File changed");
+    return value;
   } finally {
     fs.closeSync(fd);
   }
+}
+
+export function readLocal(file: string, maxBytes: number) {
+  return withRegular(file, maxBytes, (fd, size) => {
+    const data = fs.readFileSync(fd);
+    if (data.length !== size) throw Error("File changed");
+    return data;
+  });
+}
+
+// Never load multiple historical archives into memory to verify retained files.
+export function inspectCiphertext(file: string, digest?: string) {
+  return withRegular(file, maxCiphertext, (fd, size) => {
+    if (digest) {
+      const hash = createHash("sha256");
+      const block = Buffer.allocUnsafe(Math.min(size, 1024 * 1024));
+      let remaining = size;
+      while (remaining > 0) {
+        const count = fs.readSync(fd, block, 0, Math.min(remaining, block.length), null);
+        if (!count) throw Error("Archive shortened");
+        hash.update(block.subarray(0, count));
+        remaining -= count;
+      }
+      if (hash.digest("hex") !== digest) throw Error("Archive digest mismatch");
+    }
+    return size;
+  });
 }
 
 export function checkedLocal(file: string, digest: string, limit: number) {

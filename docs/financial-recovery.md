@@ -56,8 +56,16 @@ or 24+, and an authenticated Supabase CLI v3 with read-only database
 access. Test as the OS user running the job. Supply these using a local
 secret manager or a private env file (0600) outside the repo:
 
-- FINANCE_RECOVERY_DIR: absolute private local path (0700, not a symlink,
-  outside the checkout and outside shared or automatically synced folders).
+- FINANCE_RECOVERY_DIR: an existing, dedicated, absolute private local
+  directory (0700, not a symlink, outside Git checkouts and shared or
+  automatically synced folders). The runner will not create a replacement
+  if a destination is disconnected. Do not keep unrelated JSON or keys there.
+- FINANCE_LOCAL_ALERTS defaults off. Set to `macos` only on an approved
+  logged-in backup Mac to request a generic local OS notification on
+  failure, partial status or missing recovery proof. No email or webhooks.
+  Allow local notifications for the host and test before relying on them.
+  An offline host or job that never starts cannot notify: independently
+  check stale receipts in the Board.
 - SUPABASE_CLI: absolute executable path. Never print or export its token.
 - RESEND_API_KEY: optional receiving access for invoice downloads.
 - FINANCE_PUBLIC_KEY_FILE: absolute path to the **public** RSA SPKI PEM
@@ -86,12 +94,37 @@ disk and a restore of the source data, **not** possession of the private key.
 Retain trusted checksums separately. No automatic deletion. Do not treat
 a receipt stored beside its archive as proof of provenance.
 
-Exit 0 = checked; 1 = failed; 2 = partial. Investigate failure stage in
+Exit 0 = checked; 1 = failed; 2 = partial or attention required. A successful
+first backup still requires matching offline recovery proof. Investigate failure stage in
 the receipt. Check local disk, access, CLI identity and network before
 retrying. Do not substitute another practice if access fails. The admin
 status under Financial > Recovery flags failures, missing documents, captures
 over 24 hours old and recovery tests over 90 days old. Unpublished receipts
-do not appear there. Alerts are in-app, not external messages.
+do not appear there. Alerts are in-app and optionally local, not external messages.
+
+## Local copy checks
+
+After each backup the runner checks private file access for all retained
+archives and rehashes the latest and most recently restore-tested copies.
+On the backup host use the following to also rehash every historical copy,
+before retirement, after storage changes and at least quarterly. It needs
+only the local folder, runs offline, and never requests a private key:
+
+```sh
+FINANCE_RECOVERY_DIR="$DIRECTORY" node --import tsx scripts/finance-recovery/health.ts
+```
+
+After an offline test, verify its aggregate JSON receipt against the printed
+SHA-256 using an independent channel before transferring just that receipt
+to the backup directory. Preserve the exact UUID.json filename and private
+0600 permissions. The check pairs it with the corresponding backup receipt.
+This also works in local-only mode with publishing disabled. A missing copy,
+checksum mismatch, orphan file, suspicious link, interrupted drill or
+unreadable receipt blocks a healthy status. Investigate and recover the
+originals; never delete unmatched files or rewrite receipts to make it pass.
+The local report cannot detect removal of both a file and all its evidence.
+Keep independent receipt digests and inventory records. Local hashes cannot
+prove private key custody, a second location, or document completeness.
 
 ## Optional external workpapers
 

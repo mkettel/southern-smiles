@@ -1,6 +1,7 @@
 import type {createAdminClient} from "./supabase/admin";
 import {createHash} from "node:crypto";
 import {closeTasks} from "./loan-close";
+import {payrollRows} from "./adp-close";
 import {boundaries,reconcile,type CashLine,type BankRow,type LinkRow,type Reading} from "./monthly-close";
 
 export async function monthlyClose(period:string,db:ReturnType<typeof createAdminClient>,practiceId:string){
@@ -37,5 +38,5 @@ export async function monthlyClose(period:string,db:ReturnType<typeof createAdmi
   if(!results.length ||rows.some(t=>t.transaction_date<next&&!results.some(a=>a.id===t.account_id))||
     cash.some(l=>!results.some(a=>a.id===l.financial_account_id))) blockers.push("Account coverage incomplete");
   const ready=blockers.length===0 && closeTasks(period).every(([key])=>reviews.data!.some(r=>r.task===key));
-  return {results,reviews:reviews.data!,fingerprint,ready,blockers};
+  return {results,reviews:reviews.data!,fingerprint,ready,blockers,payroll:payrollRows(scoped,period)};
 }

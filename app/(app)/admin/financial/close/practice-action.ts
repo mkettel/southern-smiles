@@ -4,6 +4,7 @@ import { parseCents } from "@/lib/adjustment-fields";
 import { requireFinanceAdmin } from "@/lib/finance-admin";
 import { loadPracticeClose } from "@/lib/practice-close-data";
 import { lastClosedMonth } from "@/lib/practice-close";
+import { matchesBankLine } from "@/lib/finance-bank-proof";
 function signedAmount(value: FormDataEntryValue | null) {
   const raw = String(value ?? "").trim();
   if (!/^-?\d+(?:\.\d{1,2})?$/.test(raw)) throw Error("Invalid amount");
@@ -30,6 +31,7 @@ export async function saveCloseEvidence(_previous: string, form: FormData): Prom
     return stale;
   const { result, revision } = data;
   const payload: Record<string, unknown> = { key, evidence };
+  let line = false;
   if (action === "sign") {
     if (!result.ready || result.fingerprint !== key || form.get("confirm") !== "signed")
       return "Check the evidence and confirm signing.";
@@ -45,16 +47,32 @@ export async function saveCloseEvidence(_previous: string, form: FormData): Prom
         return "Provide both reported balances in dollars, with up to two decimals.";
       }
       payload.kind = account.kind;
+    } else if (exception?.kind === "statement_line") {
+      const bank = result.accounts.find((a) => a.id === exception.bankId);
+      if (
+        !bank ||
+        bank.resolution?.kind !== "statement" ||
+        !matchesBankLine(form, exception.date, exception.amount)
+      )
+        return "Check the statement line date, direction and amount.";
+      Object.assign(payload, {
+        statement_id: bank.resolution.id,
+        statement_key: bank.key,
+        bank_item_id: exception.recordId,
+        bank_date: exception.date,
+        bank_amount_cents: exception.amount,
+      });
+      line = true;
     } else if (exception) payload.kind = exception.kind;
     else if (result.overlap.some((o) => o.key === key && !o.resolution)) payload.kind = "handoff";
     else return stale;
   } else return stale;
-  const { data: receipt, error } = await supabase.rpc("finance_save_close", {
+  const { data: receipt, error } = await supabase.rpc(line ? "finance_bank_line" : "finance_save_close", {
     p_practice: practiceId,
     p_actor: userId,
     p_period: period,
     p_revision: revision,
-    p_action: action,
+    ...(line ? {} : { p_action: action }),
     p_payload: payload,
   });
   if (error || receipt !== key)

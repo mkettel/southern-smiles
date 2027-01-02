@@ -209,7 +209,6 @@ export function inspectLedger(input: FinanceInput, from: string, through: string
       if (t.review_status === "reviewed") note("notPosted");
       continue;
     }
-    if (e.entry_date.slice(0, 7) !== t.transaction_date.slice(0, 7)) note("dateShift", e.entry_date);
     const cash = (byEntry.get(e.id) ?? []).filter(
       (l) => l.financial_account_id === t.account_id && l.credit_cents - l.debit_cents === t.amount_cents,
     );
@@ -219,6 +218,18 @@ export function inspectLedger(input: FinanceInput, from: string, through: string
       continue;
     }
     used.add(exact.id);
+    if (e.entry_date.slice(0, 7) !== t.transaction_date.slice(0, 7))
+      note("dateShift", [
+        e.entry_date,
+        e.source_transaction_id,
+        e.transfer_kind ?? null,
+        group.map((l) => l.id).sort(),
+        exact.id,
+        t.provider_transaction_id,
+        t.connection_id,
+        t.currency_code,
+        t.original_description ?? null,
+      ]);
     if (current) matched++;
   }
   for (const e of ledger.entries) {

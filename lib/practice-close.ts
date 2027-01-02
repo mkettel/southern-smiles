@@ -5,6 +5,7 @@ import { fingerprint, inspectLedger, issueLabels, type FinanceInput } from "./fi
 import { sumCents } from "./finance-statements";
 import { versionOf } from "./finance-adjustments";
 import { cutoverCandidates, feedForChart } from "./finance-boundary";
+import { bankLineKey } from "./finance-bank-proof";
 
 export const readingSchema = z.object({
   account_id: z.string(),
@@ -15,7 +16,11 @@ export const resolutionSchema = z.object({
   id: z.string(),
   period: z.string(),
   issue_key: z.string(),
-  kind: z.enum(["distinct", "exclusion", "boundary", "statement", "offline", "handoff"]),
+  kind: z.enum(["distinct", "exclusion", "boundary", "statement", "offline", "handoff", "statement_line"]),
+  statement_id: z.string().nullish(),
+  bank_item_id: z.string().nullish(),
+  bank_date: z.iso.date().nullish(),
+  bank_amount_cents: z.number().int().nullish(),
   evidence: z.string(),
   opening_cents: z.number().int().nullable(),
   closing_cents: z.number().int().nullable(),
@@ -47,7 +52,9 @@ export type BankProof = {
   startGap: number | null;
   endGap: number | null;
   movement: number;
+  statementActivity: number;
   bookMovement: number;
+  cutoff: { opening: number; activity: number; closing: number; items: number };
   timing: number | null;
   count: number;
   resolution: Resolution | null;
@@ -91,20 +98,55 @@ export function practiceClose(period: string, input: FinanceInput, evidence: Evi
   const month = (d: string) => d >= first && d <= closing;
   const feeds = new Map(input.transactions.map((t) => [t.id, t]));
   const entries = new Map(input.ledger.entries.map((e) => [e.id, e]));
-  const exceptions = checked.findings.map((f) => {
+  const statementItems = new Map<
+    string,
+    { key: string; kind: "statement_line"; resolution: Resolution | null }
+  >();
+  const findings = checked.findings.map((f) => {
+    const row = feeds.get(f.recordId);
+    const postedOn = entries.get(f.entryId ?? "")?.entry_date ?? null;
+    // A reviewed cross-month timing item needs a unique settled match and
+    // both dates after import. A prior-month waiver is never a general rule.
+    const eligible =
+      f.kind === "dateShift" &&
+      postedOn &&
+      row &&
+      row.review_status === "reviewed" &&
+      row.currency_code === "USD" &&
+      postedOn > (statement.baseline?.through ?? "") &&
+      f.date > (statement.baseline?.through ?? "") &&
+      Math.abs(Date.parse(f.date) - Date.parse(postedOn)) <= 7 * 86400000 &&
+      !checked.findings.some((other) => other.key !== f.key && other.recordId === f.recordId) &&
+      input.links.filter((l) => l.financial_transaction_id === row.id).length === 1 &&
+      input.ledger.lines.filter(
+        (l) =>
+          l.journal_entry_id === f.entryId &&
+          l.financial_account_id === row.account_id &&
+          l.credit_cents - l.debit_cents === row.amount_cents,
+      ).length === 1;
     const kind =
       f.kind === "lookalike"
         ? "distinct"
         : f.kind === "excluded"
           ? "exclusion"
-          : f.kind === "dateShift"
+          : eligible
             ? "boundary"
             : null;
-    const row = feeds.get(f.recordId);
     const label = issueLabels[f.kind];
-    const resolution = kind ? get(f.key, kind) : null;
-    if (!resolution) blockers.push(label);
-    return { ...f, label, kind, problem: f.kind, description: row?.name ?? null, resolution };
+    const resolution =
+      kind === "boundary" && postedOn
+        ? (evidence.resolutions
+            .filter(
+              (r) =>
+                r.kind === "boundary" &&
+                r.issue_key === f.key &&
+                (r.period === postedOn.slice(0, 7) || r.period === f.date.slice(0, 7)),
+            )
+            .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))[0] ?? null)
+        : kind
+          ? get(f.key, kind)
+          : null;
+    return { ...f, postedOn, label, kind, problem: f.kind, description: row?.name ?? null, resolution };
   });
   const pairs = input.ledger.entries
     .filter(
@@ -176,30 +218,71 @@ export function practiceClose(period: string, input: FinanceInput, evidence: Evi
     const start = nearestBalance(evidence.readings, id, first),
       end = nearestBalance(evidence.readings, id, next);
     const source = balances.map((a) => a.account_key);
-    const expectedStart = known ? sign * sum(balances.map((a) => a.opening_net_cents)) : null;
-    const expectedEnd = known ? sign * sum(balances.map((a) => a.closing_net_cents)) : null;
+    const expectedStart = known ? sum(balances.map((a) => sign * a.opening_net_cents)) : null;
+    const expectedEnd = known ? sum(balances.map((a) => sign * a.closing_net_cents)) : null;
     const key = fingerprint([period, id, kind, sign, source, expectedStart, expectedEnd]);
     const resolution = get(key, kind);
     const opening = resolution?.opening_cents ?? start?.balance_cents ?? null;
     const closingBalance = resolution?.closing_cents ?? end?.balance_cents ?? null;
-    const movement = -sign * sum(subset.filter((t) => !t.pending).map((t) => t.amount_cents));
-    const bookMovement = sign * sum(balances.map((a) => a.period_debit_cents - a.period_credit_cents));
-    const startGap = difference(opening, expectedStart),
-      endGap = difference(closingBalance, expectedEnd);
+    const movement = sum(subset.filter((t) => !t.pending).map((t) => -sign * t.amount_cents));
+    let statementActivity = 0;
+    if (
+      known &&
+      resolution?.kind === "statement" &&
+      resolution.opening_cents !== null &&
+      resolution.closing_cents !== null
+    ) {
+      for (const f of checked.findings) {
+        if (f.bankId !== id || f.kind !== "removed") continue;
+        const itemKey = bankLineKey(input, period, f, resolution.id);
+        if (!itemKey) continue;
+        const item = get(itemKey, "statement_line");
+        const confirmed =
+          item &&
+          item.statement_id === resolution.id &&
+          item.bank_item_id === f.recordId &&
+          item.bank_date === f.date &&
+          item.bank_amount_cents === f.amount
+            ? item
+            : null;
+        statementItems.set(f.key, { key: itemKey, kind: "statement_line", resolution: confirmed });
+        if (confirmed && f.amount !== null) statementActivity = sum([statementActivity, -sign * f.amount]);
+      }
+    }
+    const bookMovement = sum(balances.map((a) => sign * (a.period_debit_cents - a.period_credit_cents)));
+    // Compare on the bank's settlement date without shifting posted activity
+    // between accounting periods. Closing carry is next month's opening carry.
+    const items = findings.filter((e) => e.bankId === id && e.resolution?.kind === "boundary");
+    const carry = (day: string) =>
+      sum(
+        items.map((e) => {
+          if (!e.postedOn || e.amount === null) throw Error("Incomplete timing item");
+          return -sign * e.amount * (Number(e.date < day) - Number(e.postedOn < day));
+        }),
+      );
+    const before = carry(first),
+      after = carry(next);
+    const cutoff = { opening: before, activity: sum([after, -before]), closing: after, items: items.length };
+    const startGap = difference(
+        opening,
+        expectedStart === null ? null : sum([expectedStart, cutoff.opening]),
+      ),
+      endGap = difference(closingBalance, expectedEnd === null ? null : sum([expectedEnd, cutoff.closing]));
     const issues: string[] = [];
     if (!known) issues.push("Missing or ambiguous opening account");
     if (!sign) issues.push("Unsupported account type");
     if (opening === null || closingBalance === null) issues.push("Independent balances needed");
     if (startGap) issues.push("Opening difference");
     if (endGap) issues.push("Closing difference");
-    if (kind === "statement" && movement !== bookMovement) issues.push("Bank and journal movement differ");
+    if (kind === "statement" && sum([movement, statementActivity]) !== sum([bookMovement, cutoff.activity]))
+      issues.push("Bank and journal movement differ");
     if (
       kind === "statement" &&
       opening !== null &&
       closingBalance !== null &&
-      sum([opening, movement]) !== closingBalance
+      sum([opening, movement, statementActivity]) !== closingBalance
     )
-      issues.push("Feed does not explain balance change");
+      issues.push("Bank activity does not explain balance change");
     const later = nearestBalance(evidence.readings, id, follow);
     const followRows = input.transactions.filter(
       (t) =>
@@ -210,7 +293,7 @@ export function practiceClose(period: string, input: FinanceInput, evidence: Evi
       endGap && later && expectedEnd !== null && followRows.every((t) => !t.pending)
         ? difference(
             later.balance_cents,
-            sum([expectedEnd, -sign * sum(followRows.map((t) => t.amount_cents))]),
+            sum([expectedEnd, cutoff.closing, -sign * sum(followRows.map((t) => t.amount_cents))]),
           )
         : null;
     if (issues.length) blockers.push(label + ": " + issues.join(", "));
@@ -230,7 +313,9 @@ export function practiceClose(period: string, input: FinanceInput, evidence: Evi
       startGap,
       endGap,
       movement,
+      statementActivity,
       bookMovement,
+      cutoff,
       count: subset.length,
       resolution,
       issues,
@@ -275,6 +360,12 @@ export function practiceClose(period: string, input: FinanceInput, evidence: Evi
       "offline",
     );
   }
+  const exceptions = findings.map((f) => {
+    const item = statementItems.get(f.key);
+    const result = item ? { ...f, ...item } : f;
+    if (!result.resolution) blockers.push(result.label);
+    return result;
+  });
   for (const control of evidence.controls) if (control.status === "open") blockers.push(control.title);
   const relevantLinks = input.links.filter(
     (l) =>

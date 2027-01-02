@@ -78,6 +78,17 @@ export function requireReleaseScope(catalog: Catalog, beforeUpgrade = false) {
     )
   )
     throw Error("Incomplete receipt schema");
+  if (
+    !beforeUpgrade &&
+    !catalog.some(
+      (t) =>
+        t.name === "accounting_close_resolutions" &&
+        ["statement_id", "bank_item_id", "bank_amount_cents", "bank_date"].every((k) =>
+          t.columns.some((c) => c.name === k),
+        ),
+    )
+  )
+    throw Error("Incomplete statement support schema");
 }
 
 // Check column drift before any connection rows are read by the host.

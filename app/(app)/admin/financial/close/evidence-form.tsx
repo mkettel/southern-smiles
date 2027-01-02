@@ -14,7 +14,7 @@ export function EvidenceForm({
   revision: number;
   version: string;
   issue: string;
-  mode: "sign" | "balances" | "decision";
+  mode: "sign" | "balances" | "decision" | "statement_line";
   label: string;
 }) {
   const [message, run, saving] = useActionState(saveCloseEvidence, "");
@@ -25,6 +25,32 @@ export function EvidenceForm({
       <input type="hidden" name="version" value={version} />
       <input type="hidden" name="key" value={issue} />
       <input type="hidden" name="action" value={mode === "sign" ? "sign" : "resolve"} />
+      {mode === "statement_line" && (
+        <>
+          <label className="grid min-w-0 max-w-full gap-1">
+            Statement date of item
+            <input className={field + " min-w-0 max-w-full"} type="date" name="bank_date" required />
+          </label>
+          <label className="grid min-w-0 max-w-full gap-1">
+            Bank activity
+            <select className={field + " max-w-full"} name="direction" defaultValue="" required>
+              <option disabled value="">
+                Select direction
+              </option>
+              <option value="charge">Charge or withdrawal</option>
+              <option value="credit">Credit or deposit</option>
+            </select>
+          </label>
+          <label className="grid gap-1">
+            Statement amount ($)
+            <input className={field + " w-32"} name="line_amount" required inputMode="decimal" />
+          </label>
+          <label className="flex w-full items-start gap-2">
+            <input className="mt-1" type="checkbox" name="confirm" value="observed" required />I verified this
+            line on the bank statement and found no duplicate.
+          </label>
+        </>
+      )}
       {mode === "balances" && (
         <>
           <label className="grid gap-1">

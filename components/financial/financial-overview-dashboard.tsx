@@ -88,6 +88,11 @@ export function FinancialOverviewDashboard({ data, reports, initialCash, preview
 
       <section aria-labelledby="snapshot-heading">
         <h2 id="snapshot-heading" className="text-xl font-semibold">Monthly snapshot</h2>
+        {reports.unavailable && (
+          <p className="mt-2 text-sm text-amber-800 dark:text-amber-300" role="alert">
+            Profit and loss unavailable. The complete practice ledger could not be verified.
+          </p>
+        )}
         <p className="mt-1 text-sm text-muted-foreground">{period?.dateRange ?? selectedMonth.dateRange} · Board reports</p>
         <div className="mt-6 grid grid-cols-2 gap-y-6 xl:grid-cols-4">
           <SnapshotMetric label="Revenue" value={period?.revenueCents} note={period ? note : "No report for this month"} />

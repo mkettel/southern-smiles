@@ -30,6 +30,7 @@ export interface FinancialReportPeriod {
 }
 
 export interface FinancialReportsData {
+  unavailable?: boolean;
   baselinePeriod?: { from: string; through: string };
   periods: FinancialReportPeriod[];
   months: Array<{
@@ -49,10 +50,12 @@ export function buildFinancialReportsData({
   accounts,
   transactions,
   now,
+  historyStart,
 }: {
   accounts: BookkeepingAccount[];
   transactions: ReportTransaction[];
   now: Date;
+  historyStart?: string;
 }): FinancialReportsData {
   const today = toPhoenixDate(now);
   const [year, month] = today.split("-").map(Number);
@@ -65,7 +68,7 @@ export function buildFinancialReportsData({
     1,
   );
   const yearStart = isoDate(year, 1, 1);
-  const earliestTransaction = transactions
+  const earliestTransaction = historyStart ?? transactions
     .map((transaction) => transaction.transaction_date)
     .sort()[0] ?? monthStart;
   const allTimeStart = earliestTransaction < monthStart ? earliestTransaction : monthStart;

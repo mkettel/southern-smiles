@@ -6,6 +6,9 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { transactionDisplayName, type BookkeepingAccount, type FinancialTransaction } from "@/lib/financial-transactions";
 import { buildFinancialReportsData, type FinancialReportsData } from "@/lib/financial-reports";
 import { applyQuickBooksBaseline } from "@/lib/quickbooks-baseline";
+import { OWNER_BANK_PRACTICE } from "@/lib/owner-bank-stats";
+import { consistentRead, practiceBooks } from "@/lib/finance-data";
+import { practiceReports } from "@/lib/practice-reports";
 import {
   financialWorkspaceMonthCount,
   getFinancialWorkspaceMonthFrames,
@@ -169,6 +172,16 @@ export async function getFinancialWorkspaceData(): Promise<FinancialWorkspaceDat
 
 export async function getFinancialReportsData(): Promise<FinancialReportsData> {
   const { supabase, practiceId } = await requireFinancialAccess();
+  if (practiceId === OWNER_BANK_PRACTICE) {
+    try {
+      const { value } = await consistentRead(supabase, () => practiceBooks(supabase));
+      return practiceReports(value, new Date());
+    } catch {
+      // A partial ledger cannot be replaced by settled bank activity: wages,
+      // depreciation, credits and adjustments may have no matching feed item.
+      return { periods: [], months: [], unavailable: true };
+    }
+  }
   const [accountResult, financialAccountResult] = await Promise.all([
     supabase.from("bookkeeping_accounts")
       .select("id, account_number, name, account_type, detail_type, external_source")

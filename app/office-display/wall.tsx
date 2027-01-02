@@ -4,6 +4,9 @@ import { memo, useEffect, useRef, useState } from "react";
 import { MiniStatCard } from "@/components/dashboard/mini-stat-card";
 import type { OfficeFeed } from "@/lib/office-tv";
 
+const REFRESH_INTERVAL_MS = 12 * 60 * 60 * 1000;
+const RETRY_INTERVAL_MS = 60 * 1000;
+
 const namespace = "urn:x-cast:org.survivalboard.oic";
 type Receiver = {
   addCustomMessageListener(ns: string, listener: (event: {data?: {token?: string}}) => void): void;
@@ -49,6 +52,7 @@ export function OfficeWall({preview}: {preview: boolean}) {
     let timer: ReturnType<typeof setTimeout>;
     const controller = new AbortController();
     async function refresh() {
+      let delay = REFRESH_INTERVAL_MS;
       try {
         const response = await fetch("/api/office-tv",{cache:"no-store",credentials:preview?"same-origin":"omit",
           headers:preview?{}:{Authorization:"Bearer "+token},signal:controller.signal});
@@ -61,8 +65,10 @@ export function OfficeWall({preview}: {preview: boolean}) {
           if(next !== prior) {setFeed(JSON.parse(next));prior=next;}
           setNotice("");
         }
-      } catch(e) { if (!stopped) setNotice(e instanceof Error && e.message.includes("Launch") ? e.message : "Reconnecting…"); }
-      finally { if (!stopped) timer=setTimeout(refresh,60000); }
+      } catch(e) {
+        delay = RETRY_INTERVAL_MS;
+        if (!stopped) setNotice(e instanceof Error && e.message.includes("Launch") ? e.message : "Reconnecting…"); }
+      finally { if (!stopped) timer=setTimeout(refresh,delay); }
     }
     void refresh();
     return () => {stopped=true; clearTimeout(timer);controller.abort();};

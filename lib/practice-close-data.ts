@@ -4,12 +4,11 @@ import { z } from "zod";
 import { OWNER_BANK_PRACTICE } from "./owner-bank-stats";
 import { requireFinanceAdmin } from "./finance-admin";
 import { practiceLedger, practiceRows, consistentRead, type AdminDb } from "./finance-data";
-import { practiceClose, readingSchema, resolutionSchema, type Control } from "./practice-close";
+import { readingSchema, resolutionSchema } from "./practice-close";
 import { boundaries } from "./monthly-close";
 import { loadLenderInput } from "./finance-lender-data";
-import { lenderChecks } from "./finance-lender";
-import { fingerprint } from "./finance-integrity";
-import { payrollCheck, payrollSchema } from "./finance-payroll";
+import { payrollSchema } from "./finance-payroll";
+import { version, status, owner, compareMonth } from "./practice-evidence";
 
 const review = z.object({
   task: z.string(),
@@ -17,25 +16,6 @@ const review = z.object({
   evidence: z.string(),
   checked_by: z.string(),
   checked_at: z.string(),
-});
-const version = z.object({
-  period: z.string(),
-  fingerprint: z.string(),
-  signed_at: z.string(),
-  notes: z.string(),
-  signed_by: z.string(),
-});
-const status = z.object({
-  id: z.string(),
-  status: z.string(),
-  transactions_status: z.string().nullable(),
-  transactions_last_synced_at: z.string().nullable(),
-});
-const owner = z.object({
-  id: z.string(),
-  connection_id: z.string().nullable(),
-  is_active: z.boolean(),
-  included_in_bookkeeping: z.boolean(),
 });
 async function closingRecords(db: AdminDb, period: string) {
   const dates = boundaries(period);
@@ -77,32 +57,18 @@ async function closingRecords(db: AdminDb, period: string) {
   const reviews = review.array().parse(refs.data);
   const readings = readingSchema.array().parse(bounds.data);
   const versions = version.array().parse(signatures.data);
-  const controls: Control[] = [];
-  const live = accounts.filter((a) => a.included_in_bookkeeping && a.is_active);
-  const synced = live.filter((a) =>
-    connections.some(
-      (c) =>
-        c.id === a.connection_id &&
-        c.status === "active" &&
-        c.transactions_status === "ready" &&
-        c.transactions_last_synced_at &&
-        Date.parse(c.transactions_last_synced_at) >= Date.parse(dates.next + "T07:00:00Z"),
-    ),
-  );
-  controls.push({
-    key: "sync",
-    title: "Bank feeds",
-    status: synced.length === live.length && live.length ? "verified" : "open",
-    detail: synced.length + " of " + live.length + " active accounts refreshed since month-end",
-    evidence: fingerprint(synced.map((a) => [a.id, a.connection_id])),
-  });
-  const lenders = lenderChecks(input, loanHistory, period);
-  controls.push(...lenders.controls);
-  const payroll = payrollCheck(input, period, payrollHistory);
-  controls.push(payroll.control);
-  const result = practiceClose(period, input, { readings, resolutions, controls });
-  const closed = result.ready && versions[0]?.fingerprint === result.fingerprint;
-  return { result, reviews, versions, closed, payroll, lenders };
+  return {
+    reviews,
+    ...compareMonth(input, period, {
+      resolutions,
+      connections,
+      accounts,
+      payrollHistory,
+      loanHistory,
+      readings,
+      versions,
+    }),
+  };
 }
 export const loadPracticeClose = cache(async (period: string) => {
   const { supabase } = await requireFinanceAdmin();

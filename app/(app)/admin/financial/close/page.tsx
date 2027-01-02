@@ -1,4 +1,5 @@
 import Link from "next/link";
+import {AdpClose} from "@/components/financial/adp-close";
 import {revalidatePath} from "next/cache";
 import {notFound} from "next/navigation";
 import {requireMemberModuleAccess} from "@/actions/member-module-access";
@@ -6,6 +7,9 @@ import {getWorkspaceAccess} from "@/actions/workspace-access";
 import {FinancialWorkspaceShell} from "@/components/financial/financial-workspace-shell";
 import {monthlyClose} from "@/lib/monthly-close-data";
 import {CloseReview} from "@/components/financial/financial-loans-dashboard";
+import {OWNER_BANK_PRACTICE} from "@/lib/owner-bank-stats";
+import {financeAdmin} from "@/lib/finance-admin";
+import {PracticeClosePage} from "./practice";
 
 const usd=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 const money=(n?:number|null)=>n==null?"Unavailable":usd.format(n/100);
@@ -31,6 +35,7 @@ async function sign(period:string,expected:string,form:FormData){
   "use server";
   const notes=String(form.get("notes")??"").trim();
   const {canSign,supabase,practiceId,userId,fingerprint,results,reviews}=await load(period);
+  if(practiceId===OWNER_BANK_PRACTICE)notFound();
   if(!canSign||fingerprint!==expected||notes.length<3||notes.length>500) throw Error("Refresh the period before signing");
   const {error}=await supabase.from("financial_close_versions").insert({practice_id:practiceId,period,fingerprint,
     signed_by:userId,notes,snapshot:{results,reviews}});
@@ -39,7 +44,8 @@ async function sign(period:string,expected:string,form:FormData){
 }
 
 export default async function ClosePage({searchParams}:{searchParams:Promise<{month?:string}>}){
-  const {results,reviews,period,last,versions,closed,canSign,fingerprint,blockers}=await load((await searchParams).month);
+  if(await financeAdmin())return <PracticeClosePage selected={(await searchParams).month}/>;
+  const {results,reviews,period,last,versions,closed,canSign,fingerprint,blockers,payroll}=await load((await searchParams).month);
   const total=results.reduce((n,r)=>n+r.count,0);
   return <FinancialWorkspaceShell active="close">
     <div className="space-y-5">
@@ -50,6 +56,7 @@ export default async function ClosePage({searchParams}:{searchParams:Promise<{mo
           <button className="rounded bg-primary px-4 py-2 text-sm text-primary-foreground">Compare</button></form>
       </header>
       <p className="text-sm text-muted-foreground">Bank readings nearest midnight (Arizona, within 12 hours), not statement balances. Credit balances show debt owed.</p>
+      <AdpClose key={period} period={period} rows={payroll}/>
       {!results.length && <p>No linked accounts. Reconciliation unavailable.</p>}
       {results.map(r=><details key={r.id} open={r.issues.length>0||r.timing} className="border-b pb-3 text-sm">
         <summary className="cursor-pointer py-2 font-medium">{r.nickname||r.name} · {r.mask} · {r.count} transactions · {r.issues.length?"Review":r.timing?"Timing difference":"Matched"} · Difference {money(r.variance)}</summary>

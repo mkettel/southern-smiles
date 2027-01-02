@@ -1,5 +1,10 @@
 "use server";
 import { hasMazdaPlan } from "@/lib/financial-loans";
+import { OWNER_BANK_PRACTICE } from "@/lib/owner-bank-stats";
+import { closeReview, closeWindow, reviewRows } from "@/lib/close-review";
+import { lastClosedMonth } from "@/lib/practice-close";
+import { requireFinanceAdmin } from "@/lib/finance-admin";
+import { consistentRead } from "@/lib/finance-data";
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -109,10 +114,15 @@ function isSetupMissing(error: { code?: string; message?: string } | null) {
   );
 }
 
-export async function getFinancialTransactionDashboardData(): Promise<
+export async function getFinancialTransactionDashboardData(closePeriod?: string): Promise<
   FinancialTransactionDashboardData | null
 > {
   const { supabase, practiceId } = await requireFinancialAccess();
+  const close = closePeriod !== undefined ? closeReview({close:closePeriod},lastClosedMonth()) : null;
+  if (close) {
+    if (practiceId !== OWNER_BANK_PRACTICE) throw Error("Practice close only");
+    await requireFinanceAdmin();
+  }
   const { data: connections, error: connectionError } = await supabase
     .from("financial_connections")
     .select(
@@ -185,18 +195,34 @@ export async function getFinancialTransactionDashboardData(): Promise<
     .eq("practice_id", practiceId)
     .order("due_date", { ascending: true });
   if (loanScheduleError) throw new Error(loanScheduleError.message);
+  const revised = new Set<string>();
+  if (practiceId === OWNER_BANK_PRACTICE) {
+    const rows = await supabase.from("accounting_lender_reviews")
+      .select("bookkeeping_account_id", {count:"exact"}).eq("practice_id",practiceId).eq("kind","amendment");
+    if (rows.error || rows.data?.length !== rows.count) {
+      // A missing migration must not break feed review or enable stale suggestions.
+      for (const l of loans ?? []) revised.add(l.bookkeeping_account_id);
+    } else {
+      for (const r of rows.data ?? []) revised.add(r.bookkeeping_account_id);
+    }
+  }
 
-  const transactionResult = includedAccountIds.length
-    ? await supabase
-        .from("financial_transactions")
-        .select("*")
-        .eq("practice_id", practiceId)
-        .eq("is_removed", false)
-        .in("account_id", includedAccountIds)
-        .order("transaction_date", { ascending: false })
-        .order("created_at", { ascending: false })
-        .limit(500)
-    : { data: [], error: null };
+  const rows = () => supabase
+    .from("financial_transactions")
+    .select("*",close ? {count:"exact"} : {})
+    .eq("practice_id", practiceId)
+    .eq("is_removed", false)
+    .in("account_id", includedAccountIds)
+    .order("transaction_date", { ascending: false })
+    .order("created_at", { ascending: false });
+  async function closingRows(period:string) {
+    const {first,last}=closeWindow(period);
+    const result=await consistentRead(supabase,()=>reviewRows<FinancialTransaction>((start,end)=>
+      rows().gte("transaction_date",first).lte("transaction_date",last).order("id").range(start,end)));
+    return { data:result.value, error:null };
+  }
+  const transactionResult = !includedAccountIds.length ? { data: [], error: null }
+    : close ? await closingRows(close.close) : await rows().limit(500);
   const { data: transactions, error: transactionError } = transactionResult;
   if (isSetupMissing(transactionError)) return null;
   if (transactionError) throw new Error(transactionError.message);
@@ -269,7 +295,7 @@ export async function getFinancialTransactionDashboardData(): Promise<
     scheduleByLoan.set(entry.loan_id as string, schedule);
   }
   const loanSummaries = (loans ?? []).map((loan) => ({
-    dailyPlan: hasMazdaPlan({name: loan.name, lenderName: loan.lender_name, accountReference: loan.account_reference,
+    dailyPlan: !revised.has(loan.bookkeeping_account_id) && hasMazdaPlan({name: loan.name, lenderName: loan.lender_name, accountReference: loan.account_reference,
       interestMethod: loan.interest_method, scheduledPaymentCents: Number(loan.scheduled_payment_cents)})
       ? { balance: Number(loan.current_balance_cents), asOf: loan.balance_as_of_date, rate: Number(loan.annual_interest_rate) } : undefined,
     id: loan.id as string,
@@ -281,11 +307,11 @@ export async function getFinancialTransactionDashboardData(): Promise<
     currentBalanceCents: Number(loan.current_balance_cents),
     scheduledPaymentCents: loan.scheduled_payment_cents === null ? null : Number(loan.scheduled_payment_cents),
     paymentFrequency: loan.payment_frequency as string | null,
-    interestMethod: loan.interest_method as string,
+    interestMethod: revised.has(loan.bookkeeping_account_id) ? "unknown" : loan.interest_method as string,
     lastPrincipalCents: latestPaymentByLoan.get(loan.id as string)?.principal ?? null,
     lastInterestCents: latestPaymentByLoan.get(loan.id as string)?.interest ?? null,
     lastFeeCents: latestPaymentByLoan.get(loan.id as string)?.fee ?? null,
-    schedule: scheduleByLoan.get(loan.id as string) ?? [],
+    schedule: revised.has(loan.bookkeeping_account_id) ? [] : scheduleByLoan.get(loan.id as string) ?? [],
   }));
 
   return {

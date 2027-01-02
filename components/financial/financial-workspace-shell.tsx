@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { Plus } from "lucide-react";
+import { DatabaseBackup, Plus, ListChecks, BookOpenCheck, Files } from "lucide-react";
+import { financeAdmin, readRecovery } from "@/lib/finance-admin";
 import { getWorkspaceAccess } from "@/actions/workspace-access";
 import { cn } from "@/lib/utils";
 
@@ -51,11 +52,13 @@ export async function FinancialWorkspaceShell({
   active,
   children,
 }: {
-  active: FinancialWorkspaceTab;
+  active: FinancialWorkspaceTab | "recovery" | "integrity" | "adjustments" | "accountant";
   children: React.ReactNode;
 }) {
   const access = await getWorkspaceAccess();
   const isHousehold = access.workspaceType === "household";
+  const admin = !isHousehold && await financeAdmin();
+  const recovery = admin ? await readRecovery() : null;
   const labels = TAB_LABELS[isHousehold ? "household" : "practice"];
   const visibleTabs = tabs.flatMap((tab) => {
     const label = labels[tab.id];
@@ -67,6 +70,27 @@ export async function FinancialWorkspaceShell({
       <header className="mb-8 border-b">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="px-1 text-2xl font-semibold">{isHousehold ? "Finances" : "Financial"}</h1>
+          {admin && (
+            <nav aria-label="Accounting controls" className="flex flex-wrap items-center gap-4 text-sm">
+            <Link href="/admin/financial/accountant" prefetch={false} aria-current={active === "accountant" ? "page" : undefined}
+              className="flex items-center gap-1.5 font-medium hover:underline">
+              <Files className="size-4" aria-hidden /> Accountant
+            </Link>
+            <Link href="/admin/financial/adjustments" aria-current={active === "adjustments" ? "page" : undefined}
+              className="flex items-center gap-1.5 font-medium hover:underline">
+              <BookOpenCheck className="size-4" aria-hidden /> Adjustments
+            </Link>
+            <Link href="/admin/financial/integrity" aria-current={active === "integrity" ? "page" : undefined}
+              className="flex items-center gap-1.5 font-medium hover:underline">
+              <ListChecks className="size-4" aria-hidden /> Ledger checks
+            </Link>
+            <Link href="/admin/financial/recovery" aria-current={active === "recovery" ? "page" : undefined}
+              className="flex items-center gap-1.5 px-1 text-sm font-medium hover:underline">
+              <DatabaseBackup className="size-4" aria-hidden /> Recovery
+              {(!recovery || recovery.alerts.length > 0) && <span className="text-amber-800 dark:text-amber-300" role="status">Review</span>}
+            </Link>
+            </nav>
+          )}
           {isHousehold && <Link href="/admin/financial/cash" className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm font-medium hover:bg-accent"><Plus className="h-4 w-4" aria-hidden />Add expense</Link>}
         </div>
         <nav className="mt-5 flex gap-7 overflow-x-auto px-1" aria-label="Financial workspace">
@@ -84,6 +108,10 @@ export async function FinancialWorkspaceShell({
           ))}
         </nav>
       </header>
+      {admin && active !== "recovery" && (!recovery || recovery.alerts.length > 0) ?
+        <Link href="/admin/financial/recovery" role="alert" className="mb-4 block border-l-2 border-amber-500 px-3 text-sm">
+          {recovery?.alerts[0] ?? "Backup status unavailable."} <span className="underline">View recovery history</span>
+        </Link> : null}
       {children}
     </div>
   );

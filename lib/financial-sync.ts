@@ -5,6 +5,7 @@ import {
   type Transaction,
 } from "plaid";
 import { calculateCondition } from "@/lib/conditions";
+import { holdAdpFunding } from "@/lib/adp-close";
 import { getCurrentWeekStart } from "@/lib/constants";
 import {
   calculateTotalCreditCardDebtCents,
@@ -22,6 +23,7 @@ import {
 import { getPlaidApiErrorDetails, getPlaidClient } from "@/lib/plaid-client";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { runCardMatcher } from "@/lib/run-card-matcher";
+import { OWNER_BANK_PRACTICE } from "@/lib/owner-bank-stats";
 
 type AdminClient = ReturnType<typeof createAdminClient>;
 
@@ -315,6 +317,10 @@ async function autoApproveImportedTransactions({
 
   const eligibleTransactions = (transactions ?? []).filter((transaction) =>
     transaction.account_id &&
+    // A direct deposit, insurance or tax debit may fund a prior period.
+    !(practiceId === OWNER_BANK_PRACTICE && holdAdpFunding(
+      [transaction.name,transaction.original_description,transaction.merchant_name,transaction.counterparty_name].join(" "),
+    )) &&
     isAutoApprovalEligibleTransaction(transaction as Pick<
       FinancialTransaction,
       "amount_cents" | "pending" | "name" | "merchant_name" | "counterparty_name" | "original_description"
@@ -354,6 +360,9 @@ async function autoApproveImportedTransactions({
       p_review_note: "Auto-approved by enabled matching rule",
       p_reviewed_by: null,
     });
+    // A late arrival in a protected month stays in review. Do not roll
+    // back an unrelated feed cursor or bypass other posting errors.
+    if (error?.code === "P7001" || error?.code === "P7003") continue;
     if (error) throw new Error(error.message);
   }
 }
@@ -467,7 +476,7 @@ export async function syncFinancialTransactions({
         p_transaction_id: transaction.id,
       });
       // Deploying the app before its migration must not stop bank imports.
-      if (error?.code === "PGRST202") continue;
+      if (error?.code === "PGRST202" || error?.code === "P7001") continue;
       if (error) throw new Error(error.message);
     }
 

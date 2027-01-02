@@ -10,6 +10,7 @@ const entrySchema = z.object({
   id, practice_id: id, entry_date: date, status: z.enum(["draft", "posted", "voided"]),
   description: z.string().nullable(), memo: z.string().nullable(), source_type: z.string(),
   source_transaction_id: id.nullable(),
+  transfer_kind: z.string().nullable().optional(),
 });
 const lineSchema = z.object({
   id, practice_id: id, journal_entry_id: id,

@@ -1,6 +1,8 @@
 import { CircleAlert, ShieldCheck } from "lucide-react";
 import { FinancialWorkspaceShell } from "@/components/financial/financial-workspace-shell";
-import { readRecovery } from "@/lib/finance-admin";
+import { readRecovery, requireFinanceAdmin } from "@/lib/finance-admin";
+import { originalsInventory } from "@/lib/finance-invoice-store";
+import { Preserve } from "./preserve";
 
 const stamp = (value?: string | null) =>
   value
@@ -16,7 +18,11 @@ const stamp = (value?: string | null) =>
 const labels = { backup: "Encrypted backup", drill: "Temporary drill", restore: "Retained-key restore" };
 
 export default async function RecoveryPage() {
-  const status = await readRecovery();
+  const { supabase } = await requireFinanceAdmin();
+  const [status, originals] = await Promise.all([
+    readRecovery(),
+    originalsInventory(supabase).catch(() => null),
+  ]);
   return (
     <FinancialWorkspaceShell active="recovery">
       <section className="space-y-6 text-sm">
@@ -45,8 +51,13 @@ export default async function RecoveryPage() {
                 </div>
               ))}
             </dl>
-            {status.alerts.length ? (
+            {status.alerts.length || !originals || originals.pending.length ? (
               <ul role="alert" className="space-y-2">
+                {!originals ? (
+                  <li>Original file inventory unavailable.</li>
+                ) : originals.pending.length ? (
+                  <li>{originals.pending.length} invoice files are not yet preserved in the Board.</li>
+                ) : null}
                 {status.alerts.map((item) => (
                   <li key={item} className="flex items-start gap-2">
                     <CircleAlert className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden />
@@ -59,6 +70,19 @@ export default async function RecoveryPage() {
                 <ShieldCheck className="size-4 text-emerald-600" aria-hidden />
                 Backup current and restore tested
               </p>
+            )}
+            {!!originals && (
+              <div className="space-y-2 border-y py-4">
+                <h3 className="font-semibold">Supply invoice originals</h3>
+                <p>
+                  {originals.total - originals.pending.length} of {originals.total} files stored in the Board
+                </p>
+                {originals.available ? (
+                  <Preserve count={originals.pending.length} />
+                ) : originals.pending.length ? (
+                  <p role="alert">Attachment service unavailable.</p>
+                ) : null}
+              </div>
             )}
             <h3 className="font-semibold">Run history</h3>
             {!status.history.length && <p>No recovery receipts yet.</p>}

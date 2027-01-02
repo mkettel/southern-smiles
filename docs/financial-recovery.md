@@ -2,8 +2,10 @@
 
 This is a practice-scoped **logical** archive, not a backup of Auth, every
 tenant, or the Supabase control plane. A drill is not a retained backup.
-Keep the scheduled job off until the owner controls a recovery key and an
-independent second custodian/location is agreed. Never put keys, reports,
+Keep the scheduled job off until the owner controls the recovery key and a
+retained restore has passed. Local-only storage is an interim choice, not
+protection against loss of that computer. Only replicate to a second
+location after the owner's approval. Never put keys, reports,
 receipts, database dumps or live invoice fixtures in Git.
 
 ## Contents and boundaries
@@ -22,9 +24,17 @@ receipts, database dumps or live invoice fixtures in Git.
   access tokens and cursors are deliberately excluded and financial connections
   marked for reconnection. Use the separate identity recovery process for
   real users. This does not synthesize an audit history that was never kept.
-- Invoice metadata alone is **partial**. The optional receiving credential
-  fetches original attachments via the existing provider. Hash, length and
-  basic PDF checks do not certify document content. Resolve missing evidence
+- Invoice metadata alone is **partial**. Apply the invoice files migration
+  before deploying the webhook. Signed, accepted practice events attempt to
+  preserve each original after responding, using existing receiving access.
+  Missing or historical originals: Financial > Recovery > Preserve missing
+  files. Keep the page open for small resumable batches. Admin access is
+  required. No new ledger rows, emails, keys or subscriptions. Retries skip
+  originals; duplicate deliveries cannot overwrite them. A provider outage,
+  timeout or expired file leaves an explicit gap in the inventory.
+  The encrypted archive includes stored originals exactly once. The optional
+  local receiving credential fetches only missing attachments. Hash, length and
+  basic PDF/PNG checks do not certify document content. Resolve missing evidence
   using the original mail or an earlier verified copy; never discard an older
   complete backup. Lender statements, ADP exports and historical source files
   outside the Board require a separate secure record archive.
@@ -85,7 +95,7 @@ do not appear there. Alerts are in-app, not external messages.
    manager to pipe the PKCS8 PEM to stdin (never an argument, log or chat):
    `FINANCE_EXPECTED_SHA256="$TRUSTED_DIGEST" node --import tsx scripts/finance-recovery/run.ts restore "$ARCHIVE"`.
    Set FINANCE_RECOVERY_DIR separately for the receipt. Keep the private
-   key off the backup host. Validate the second copy independently.
+   key off the backup host. Validate the second copy independently once authorized.
 3. After a successful retained-key test, configure the example launchd plist
    under scripts/finance-recovery on an always-available Mac. Substitute
    absolute checkout, node, config and private directory paths, XML-escaped.

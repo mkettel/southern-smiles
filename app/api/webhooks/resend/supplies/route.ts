@@ -1,5 +1,6 @@
 import { revalidatePath } from "next/cache";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { captureInvoice } from "@/lib/finance-invoice-store";
 import { Resend, type EmailReceivedEvent } from "resend";
 import {
   extractEmailAddress,
@@ -193,6 +194,8 @@ export async function POST(request: Request) {
             .eq("practice_id", practice.id)
             .eq("resend_email_id", receivedEmail.id)
             .maybeSingle();
+      const duplicate = existingByMessage?.id ?? existingByEmail?.id;
+      if (duplicate) after(() => captureInvoice(practice.id, duplicate));
       return NextResponse.json({
         accepted: true,
         result: {
@@ -214,6 +217,7 @@ export async function POST(request: Request) {
   }
 
   revalidatePath("/admin/supply-invoices");
+  if (data?.id) after(() => captureInvoice(practice.id, data.id));
 
   return NextResponse.json({
     accepted: true,

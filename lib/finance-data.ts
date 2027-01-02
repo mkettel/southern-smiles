@@ -35,20 +35,38 @@ export async function practiceRows<T extends z.ZodType>(
   table: string,
   fields: string,
   schema: T,
-  order = "id",
+  order: "id" | "signed_at" | "source_sha256" = "id",
 ) {
   const items: z.output<T>[] = [];
+  const seen = new Set<string>();
+  const keys = order === "signed_at" ? [order, "period"] : [order];
+  const select = fields === "*" ? fields : [...new Set([...fields.split(","), ...keys])].join(",");
   let count: number | undefined;
   do {
-    const page = await db
+    const query = db
       .from(table)
-      .select(fields, { count: "exact" })
+      .select(select, { count: "exact" })
       .eq("practice_id", OWNER_BANK_PRACTICE)
-      .order(order)
-      .range(items.length, items.length + 749);
-    if (page.error || !page.data || page.count === null || (count !== undefined && page.count !== count))
+      .order(order);
+    if (order === "signed_at") query.order("period");
+    const page = await query.range(items.length, items.length + 749);
+    if (
+      page.error ||
+      !page.data ||
+      page.count === null ||
+      !Number.isSafeInteger(page.count) ||
+      page.count < 0 ||
+      (count !== undefined && page.count !== count)
+    )
       throw Error("Incomplete records: " + table);
     count = page.count;
+    for (const row of page.data) {
+      const values = keys.map((key) => (row as unknown as Record<string, unknown>)[key]);
+      const identity = JSON.stringify(values);
+      if (values.some((v) => typeof v !== "string" || !v) || seen.has(identity))
+        throw Error("Missing or repeated record: " + table);
+      seen.add(identity);
+    }
     items.push(...schema.array().parse(page.data));
     if (items.length > count || (!page.data.length && items.length < count))
       throw Error("Truncated financial records");
@@ -57,8 +75,8 @@ export async function practiceRows<T extends z.ZodType>(
 }
 
 const parent = z.object({ practice_id: z.literal(OWNER_BANK_PRACTICE) });
-export async function practiceLedger(db: AdminDb): Promise<FinanceInput> {
-  const [entries, lines, books, accounts, sources, transactions, links] = await Promise.all([
+export async function practiceBooks(db: AdminDb) {
+  const [entries, lines, books, accounts, sources] = await Promise.all([
     practiceRows(
       db,
       "accounting_journal_entries",
@@ -74,8 +92,13 @@ export async function practiceLedger(db: AdminDb): Promise<FinanceInput> {
     practiceRows(
       db,
       "bookkeeping_accounts",
-      "id,practice_id,name,account_type,is_active",
-      packageInputSchema.shape.bookkeepingAccounts.element.extend(parent.shape),
+      "id,practice_id,name,account_type,is_active,account_number,detail_type,external_source",
+      packageInputSchema.shape.bookkeepingAccounts.element.extend({
+        ...parent.shape,
+        account_number: z.string().nullable(),
+        detail_type: z.string().nullable(),
+        external_source: z.enum(["manual", "quickbooks"]),
+      }),
     ),
     practiceRows(
       db,
@@ -90,6 +113,23 @@ export async function practiceLedger(db: AdminDb): Promise<FinanceInput> {
       parent.extend({ document: z.unknown(), source_sha256: z.string(), is_active: z.boolean() }),
       "source_sha256",
     ),
+  ]);
+  return {
+    ledger: {
+      practiceId: OWNER_BANK_PRACTICE,
+      entries,
+      lines,
+      financialAccounts: accounts,
+      bookkeepingAccounts: books,
+    },
+    accounts,
+    sources,
+  };
+}
+
+export async function practiceLedger(db: AdminDb): Promise<FinanceInput> {
+  const [books, transactions, links] = await Promise.all([
+    practiceBooks(db),
     practiceRows(
       db,
       "financial_transactions",
@@ -104,15 +144,7 @@ export async function practiceLedger(db: AdminDb): Promise<FinanceInput> {
     ),
   ]);
   return {
-    ledger: {
-      practiceId: OWNER_BANK_PRACTICE,
-      entries,
-      lines,
-      financialAccounts: accounts,
-      bookkeepingAccounts: books,
-    },
-    accounts,
-    sources,
+    ...books,
     transactions,
     links,
   };

@@ -10,5 +10,10 @@ export default async function FinancialReportsPage() {
   if (!profile) redirect("/login");
   await requireMemberModulePage("financial");
   const data = await getFinancialReportsData();
+  if (data.unavailable) return (
+    <FinancialWorkspaceShell active="reports">
+      <p role="alert">Report unavailable. The complete practice ledger could not be verified.</p>
+    </FinancialWorkspaceShell>
+  );
   return <FinancialWorkspaceShell active="reports"><FinancialReportsDashboard data={data} /></FinancialWorkspaceShell>;
 }

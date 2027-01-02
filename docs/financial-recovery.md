@@ -36,8 +36,8 @@ receipts, database dumps or live invoice fixtures in Git.
   local receiving credential fetches only missing attachments. Hash, length and
   basic PDF/PNG checks do not certify document content. Resolve missing evidence
   using the original mail or an earlier verified copy; never discard an older
-  complete backup. Lender statements, ADP exports and historical source files
-  outside the Board require a separate secure record archive.
+  complete backup. Files outside the Board require separate preservation or
+  the opt-in workpaper list below. They are not recovered implicitly.
 - PostgreSQL in memory (PGlite) loads typed rows, re-creates PKs, uniques and
   foreign keys, checks every table hash, posted journal balance, baseline,
   signoffs, loan history, annual trial balances, P&L and balance sheet results.
@@ -93,6 +93,41 @@ status under Financial > Recovery flags failures, missing documents, captures
 over 24 hours old and recovery tests over 90 days old. Unpublished receipts
 do not appear there. Alerts are in-app, not external messages.
 
+## Optional external workpapers
+
+No desktop or mail search. Only with owner approval, place reviewed practice
+files in a separate owner-only folder on an encrypted local volume. Pin
+FINANCE_EVIDENCE_DIR to its canonical absolute path (0700, outside Git),
+and FINANCE_EVIDENCE_INDEX_SHA256 to the independently verified SHA-256 of
+the exact UTF-8 evidence.json in that folder. Omit both to disable. Never
+include household or unrelated documents. Review content before selection;
+the schema can verify declared scope, not the person named inside a PDF.
+
+```json
+{
+  "version": 1,
+  "practice": "4410400a-84eb-4984-a7f9-68661bdb5213",
+  "files": [{
+    "name": "register.pdf",
+    "source": "payroll",
+    "period": "2026-12",
+    "reference": "December register",
+    "sha256": "replace-with-the-verified-file-digest"
+  }]
+}
+```
+
+Allowed sources: payroll, bank, lender, tax, accountant, asset, opening,
+supplier. Regular owner-only files (0600), no links or subdirectories. PDF,
+PNG, UTF-8 CSV or XLSX only. Max 25 MiB each and 100 MiB combined; total
+expanded archive payload including base64 must fit 512 MiB. A broken pin,
+missing file or invalid packet fails the backup. Unlisted files are ignored.
+After adding evidence, recheck the full list and update its pin. Archive
+old sets separately; never silently drop files to pass a limit. Extraction
+writes the approved list, workpapers.json mapping and generated names.
+This does not verify payroll remittance, certify invoices, fill missing
+supplier originals, or replace the complete QuickBooks retirement archive.
+
 ## Activation and drills
 
 1. Initially run a temporary drill. Inspect the receipt, status and inventory.
@@ -131,6 +166,43 @@ do not appear there. Alerts are in-app, not external messages.
    statement fingerprints, document any post-snapshot deltas, verify access
    boundaries, and obtain owner approval before any switch or bank reconnection.
    Target four hours; the memory drill alone does not prove production RTO.
+
+## Offline incident extraction
+
+Normally use the memory-only restore above. Only with explicit approval on a
+disconnected, encrypted recovery volume, use the following to recover a
+**durable plaintext** working set. Neither command connects to Supabase.
+Use a trusted checkout matching the receipt, with dependencies installed
+before going offline. Keep write credentials and live sync off the machine.
+The archive is an absolute, canonical, owner-only regular file. DEST must
+not exist; its parent must already be 0700 outside any Git worktree. Provide
+the key via a password-manager pipe into the first command, never in an
+argument, environment variable, terminal prompt, chat or file beside the archive.
+
+```sh
+FINANCE_EXPECTED_SHA256="$TRUSTED_DIGEST" node --import tsx scripts/finance-recovery/offline.ts extract "$ARCHIVE" "$DEST" --private-plaintext
+FINANCE_INVENTORY_SHA256="$TRUSTED_INVENTORY" node --import tsx scripts/finance-recovery/offline.ts verify "$DEST"
+```
+
+The first command performs the full isolated restore *before* creating DEST.
+Each rows-*.json file retains the database's original scoped JSON bytes.
+catalog.json holds type definitions, status sidecar, constraints, security
+metadata, routines and the original row manifest. Never execute SQL from
+this file. documents.json maps generated filenames to original IDs; missing
+files have no filename. Treat all recovered documents as untrusted content.
+Annual reports-*.zip bundles contain CSVs from completed months with a
+validated opening source; those reports are not close approvals.
+
+Save the printed inventory_sha256 independently. Pass that digest as
+TRUSTED_INVENTORY in a separate verification process. Verification accepts
+no added, missing or altered files and rebuilds the database from the
+extracted tables to repeat the accounting comparisons. The original
+archive checksum is the trust anchor. A new inventory checksum is not a
+replacement for it. A missing inventory, nonzero exit, mismatched digest
+or incomplete evidence means stop and investigate. Keep the whole
+directory private, including on error. Do not publish it, run it against
+production or reconnect bank credentials. An approved recovery operator
+can use these verified rows for a separate clean rebuild as described above.
 
 ## Pre-migration rehearsal
 

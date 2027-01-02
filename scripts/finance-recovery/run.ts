@@ -6,6 +6,7 @@ import { publishReceipt, recoveryKeyId } from "./receipts";
 import { capture, sha } from "./source";
 import { invoiceReader, openArchive, prepare, seal, type Archive } from "./archive";
 import { restore } from "./restore";
+import { collectWorkpapers } from "./workpapers";
 
 process.umask(0o077);
 const started = Date.now();
@@ -49,6 +50,7 @@ async function run() {
   privateDirectory();
   if (!["backup", "drill", "restore"].includes(mode)) throw Error("Select backup, drill or restore");
   if (mode === "restore") {
+    if (process.stdin.isTTY) throw Error("Use a private pipe for the offline key");
     if (!input || !/^[a-f0-9]{64}$/.test(process.env.FINANCE_EXPECTED_SHA256 ?? ""))
       throw Error("Trusted checksum required");
     step = "storage";
@@ -80,6 +82,11 @@ async function run() {
     step = "documents";
     const get = process.env.RESEND_API_KEY ? invoiceReader(process.env.RESEND_API_KEY) : undefined;
     archive = await prepare(source, get);
+    const extra = collectWorkpapers(
+      process.env.FINANCE_EVIDENCE_DIR,
+      process.env.FINANCE_EVIDENCE_INDEX_SHA256,
+    );
+    if (extra) archive.workpapers = extra;
     step = "seal";
     const encrypted = await seal(archive, publicKey);
     checksum = sha(encrypted);
@@ -113,6 +120,7 @@ async function record() {
     table_count: result?.tables ?? 0,
     row_count: result?.rows ?? 0,
     documents:
+      (archive?.workpapers?.contents.length ?? 0) +
       (archive?.documents.length ?? 0) +
       (archive?.source.manifest.find((t) => t.name === "accounting_invoice_files")?.n ?? 0) +
       (archive?.source.manifest.find((t) => t.name === "accounting_adjustment_files")?.n ?? 0),

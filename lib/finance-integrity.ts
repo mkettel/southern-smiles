@@ -41,8 +41,21 @@ export type FinanceInput = {
   links: z.infer<typeof linkSchema>[];
   accounts: z.infer<typeof bankSchema>[];
 };
+// Postgres JSONB, the API and offline restore can order object keys differently.
+// Preserve array order and exact values, but not object insertion order.
 export const fingerprint = (value: unknown) =>
-  createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  createHash("sha256")
+    .update(
+      JSON.stringify(value, (_, v) => {
+        if (v === null || typeof v !== "object" || Array.isArray(v)) return v;
+        return Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((key) => [key, v[key]]),
+        );
+      }),
+    )
+    .digest("hex");
 export const issueLabels = {
   brokenLink: "Link points to a missing record",
   missingAccount: "Missing bank account",

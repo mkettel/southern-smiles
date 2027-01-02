@@ -1,5 +1,6 @@
 import { practice, type Source } from "./source";
 import type { Ledger } from "../../lib/finance-statements";
+import { packageInputSchema } from "../../lib/accountant-package";
 import { bankSchema, feedSchema, linkSchema } from "../../lib/finance-integrity";
 import { parseLoans } from "../../lib/finance-lender-source";
 import { readingSchema, resolutionSchema } from "../../lib/practice-close";
@@ -10,12 +11,16 @@ import { savedAdjustment } from "../../lib/finance-adjustments";
 import { assetRecord } from "../../lib/finance-assets";
 
 export function readLedger(data: Source["data"]): Ledger {
+  // Match practiceLedger's field projection and order exactly. Extra database
+  // columns still live in the archive, but must not invalidate a signed close.
   return {
     practiceId: practice,
-    entries: JSON.parse(data.accounting_journal_entries),
-    lines: JSON.parse(data.accounting_journal_lines),
-    bookkeepingAccounts: JSON.parse(data.bookkeeping_accounts),
-    financialAccounts: JSON.parse(data.financial_accounts),
+    entries: packageInputSchema.shape.entries.parse(JSON.parse(data.accounting_journal_entries)),
+    lines: packageInputSchema.shape.lines.parse(JSON.parse(data.accounting_journal_lines)),
+    bookkeepingAccounts: packageInputSchema.shape.bookkeepingAccounts.parse(
+      JSON.parse(data.bookkeeping_accounts),
+    ),
+    financialAccounts: bankSchema.array().parse(JSON.parse(data.financial_accounts)),
   };
 }
 

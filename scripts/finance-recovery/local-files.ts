@@ -91,7 +91,16 @@ export function writeMember(dir: string, name: string, value: Buffer | string) {
   const data = Buffer.from(value);
   const file = path.join(dir, name);
   const digest = sha(data);
-  fs.writeFileSync(file, data, { mode: 0o600, flag: "wx", flush: true });
+  // A restricted offline Node process cannot use fsync. Require synchronous
+  // writes on the exclusively created file, then re-open and check its bytes.
+  const { O_WRONLY, O_CREAT, O_EXCL, O_SYNC, O_NOFOLLOW } = fs.constants;
+  if (!O_SYNC || !O_NOFOLLOW) throw Error("Unsupported local filesystem flags");
+  const fd = fs.openSync(file, O_WRONLY | O_CREAT | O_EXCL | O_SYNC | O_NOFOLLOW, 0o600);
+  try {
+    fs.writeFileSync(fd, data);
+  } finally {
+    fs.closeSync(fd);
+  }
   checkedLocal(file, digest, data.length);
   return { name, sha256: digest, bytes: data.length };
 }

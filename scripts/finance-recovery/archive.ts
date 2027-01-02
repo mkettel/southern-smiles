@@ -23,6 +23,16 @@ export type Archive = {
   workpapers?: Workpapers;
 };
 
+export function documentCount(value: Archive) {
+  return (
+    (value.workpapers?.contents.length ?? 0) +
+    value.documents.length +
+    value.source.manifest
+      .filter((t) => t.name === "accounting_invoice_files" || t.name === "accounting_adjustment_files")
+      .reduce((sum, t) => sum + t.n, 0)
+  );
+}
+
 export async function prepare(
   source: Source,
   get?: (r: DocRef) => Promise<Buffer>,

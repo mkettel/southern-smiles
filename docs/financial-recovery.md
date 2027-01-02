@@ -267,6 +267,11 @@ supplier originals, or replace the complete QuickBooks retirement archive.
 
 ## Offline incident extraction
 
+An alternative [detached reader](finance-offline-reader.md) needs no Git
+checkout, npm packages, working database or network on the recovery host.
+Prepare and verify that reader **before** an incident. The detached test
+does not replace the retained archive and owner-held key drill.
+
 Normally use the memory-only restore above. Only with explicit approval on a
 disconnected, encrypted recovery volume, use the following to recover a
 **durable plaintext** working set. Neither command connects to Supabase.

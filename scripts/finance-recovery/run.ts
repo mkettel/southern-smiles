@@ -4,11 +4,12 @@ import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { recoveryEvent, type RecoveryEvent } from "../../lib/finance-recovery";
 import { publishReceipt, recoveryKeyId } from "./receipts";
 import { capture, requireReleaseScope, sha } from "./source";
-import { invoiceReader, openArchive, prepare, seal, type Archive } from "./archive";
+import { documentCount, invoiceReader, openArchive, prepare, seal, type Archive } from "./archive";
 import { restore } from "./restore";
 import { collectWorkpapers } from "./workpapers";
 import { checkedLocal, maxCiphertext, privateFolder } from "./local-files";
 import { inspectVault, notifyLocal } from "./health";
+import { checkDetached } from "./detached";
 
 process.umask(0o077);
 const started = Date.now();
@@ -19,6 +20,7 @@ const directory = path.resolve(process.env.FINANCE_RECOVERY_DIR ?? "");
 let step: RecoveryEvent["step"] = "config";
 let result: Awaited<ReturnType<typeof restore>> | undefined;
 let archive: Archive | undefined;
+let detached: ReturnType<typeof checkDetached> | undefined;
 let checksum: string | null = null;
 let keyId: string | null = null;
 let canWrite = false;
@@ -104,6 +106,16 @@ async function run() {
       try {
         step = "decrypt";
         archive = await openArchive(fs.readFileSync(filename, "utf8"), temporary.privateKey);
+        if (process.env.FINANCE_DRILL_READER || process.env.FINANCE_READER_SHA256) {
+          step = "restore";
+          detached = checkDetached(
+            process.env.FINANCE_DRILL_READER ?? "",
+            process.env.FINANCE_READER_SHA256 ?? "",
+            filename,
+            checksum,
+            temporary.privateKey,
+          );
+        }
       } finally {
         // Drill keys never leave memory. Remove only the throwaway test ciphertext.
         fs.unlinkSync(filename);
@@ -111,6 +123,13 @@ async function run() {
     }
     step = temporary ? "restore" : "verification";
     result = await restore(archive.source);
+    if (
+      detached &&
+      (detached.report_sha256 !== sha(JSON.stringify(result)) ||
+        detached.missing !== archive.missing.length ||
+        detached.documents !== documentCount(archive))
+    )
+      throw Error("Detached verification mismatch");
   }
   step = "complete";
 }
@@ -127,15 +146,11 @@ async function record() {
     report_sha256: result ? sha(JSON.stringify(result)) : null,
     table_count: result?.tables ?? 0,
     row_count: result?.rows ?? 0,
-    documents:
-      (archive?.workpapers?.contents.length ?? 0) +
-      (archive?.documents.length ?? 0) +
-      (archive?.source.manifest.find((t) => t.name === "accounting_invoice_files")?.n ?? 0) +
-      (archive?.source.manifest.find((t) => t.name === "accounting_adjustment_files")?.n ?? 0),
+    documents: archive ? documentCount(archive) : 0,
     missing_documents: archive?.missing.length ?? 0,
     elapsed_ms: Date.now() - started,
   });
-  const receipt = JSON.stringify({ id, ...event, checks: result }, null, 2);
+  const receipt = JSON.stringify({ id, ...event, checks: result, detached }, null, 2);
   if (canWrite) store(id + ".json", receipt);
   console.log(receipt);
   if (mode === "restore") console.log("Receipt SHA-256: " + sha(receipt));

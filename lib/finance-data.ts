@@ -62,7 +62,7 @@ export async function practiceLedger(db: AdminDb): Promise<FinanceInput> {
     practiceRows(
       db,
       "accounting_journal_entries",
-      "id,practice_id,entry_date,status,description,memo,source_type,source_transaction_id",
+      "id,practice_id,entry_date,status,description,memo,source_type,source_transaction_id,transfer_kind",
       packageInputSchema.shape.entries.element,
     ),
     practiceRows(

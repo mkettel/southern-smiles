@@ -31,10 +31,30 @@ exceptions first. Do not copy a bookkeeper's result merely because it differs.
    earlier-format signatures do not certify these additional checks. Later ledger
    changes are reviewed as a new version, never by reopening the original journal.
 
+## When the bank and ledger use different dates
+
+Open the transaction exception and compare the **journal date** with the **bank date**.
+For a unique, settled USD cash line within seven days, record the source reference
+once in either affected month. Check the verified timing row in both months. The
+closing difference attributed to timing carries into the next opening and reverses
+on settlement. Neither the original dates nor the income or expense move. A changed
+source, conflicting match, missing statement balance or remaining difference still
+requires review. Never use a timing decision to hide a handoff overlap.
+
+If the provider removed a posted item, check the original statement and possible
+replacements. Record that account's opening and closing balances first. Only an
+unambiguous single-account bank posting with no same-amount item within seven
+days can accept statement-line evidence. Enter the exact statement date, direction,
+amount and reference, and attest only after checking for duplicates. Statement-only
+activity is separate from the feed; it does not restore a removed row, re-post any
+cash or certify the whole account. Changing the statement invalidates that proof.
+A missing transfer side, possible replacement or lender payment needs separate
+reconciliation; do not recreate a bank transaction to get a match.
+
 ## Deployment and verification
 
-Order: recovery, ledger guardrails, adjustments, close evidence, then the dependent
-application. New practice signatures use the private transaction and public scoped
+Apply the full reviewed migration set, including bank line evidence, before the
+dependent application. New practice signatures use the private transaction and public scoped
 RPC. The practice action verifies the authenticated owner and recomputes all evidence.
 The browser cannot supply totals, a ledger patch or a substitute signature.
 Other practices keep their existing workflow. Households have no Monthly close tab.

@@ -181,6 +181,13 @@ test("nightly capture requires the whole release; older archives remain restorab
     ...original.catalog[0].columns[0],
     name,
   }));
+  assert.throws(() => requireReleaseScope(upgraded), /statement support/);
+  upgraded.find((t) => t.name === "accounting_close_resolutions")!.columns = [
+    "statement_id",
+    "bank_item_id",
+    "bank_amount_cents",
+    "bank_date",
+  ].map((name) => ({ ...original.catalog[0].columns[0], name }));
   requireReleaseScope(upgraded);
   assert.throws(() => requireReleaseScope(upgraded, true), /inventory/);
   for (const missing of next)

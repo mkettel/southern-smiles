@@ -50,21 +50,41 @@ function AccountRow({ a, context, closed }: { a: BankProof; context: Context; cl
             </thead>
             <tbody>
               <tr>
-                <td className="text-left">{a.resolution ? "Statement" : "Bank feed"}</td>
+                <td className="text-left">{a.resolution ? "Statement / feed" : "Bank feed"}</td>
                 <td>{money(a.opening)}</td>
                 <td>{a.kind === "offline" ? "No feed" : money(a.movement)}</td>
                 <td>{money(a.closing)}</td>
               </tr>
+              {a.statementActivity !== 0 && (
+                <tr>
+                  <td className="text-left">Statement only</td>
+                  <td />
+                  <td>{money(a.statementActivity)}</td>
+                  <td />
+                </tr>
+              )}
               <tr>
                 <td className="text-left">Ledger</td>
                 <td>{money(a.expectedStart)}</td>
                 <td>{money(a.bookMovement)}</td>
                 <td>{money(a.expectedEnd)}</td>
               </tr>
+              {a.cutoff.items > 0 && (
+                <tr>
+                  <td className="text-left">Verified timing ({a.cutoff.items})</td>
+                  <td>{money(a.cutoff.opening)}</td>
+                  <td>{money(a.cutoff.activity)}</td>
+                  <td>{money(a.cutoff.closing)}</td>
+                </tr>
+              )}
               <tr className="border-t font-medium">
-                <td className="text-left">Difference</td>
+                <td className="text-left">Remaining difference</td>
                 <td>{money(a.startGap)}</td>
-                <td>{a.kind === "offline" ? "No feed" : money(a.movement - a.bookMovement)}</td>
+                <td>
+                  {a.kind === "offline"
+                    ? "No feed"
+                    : money(a.movement + a.statementActivity - a.bookMovement - a.cutoff.activity)}
+                </td>
                 <td>{money(a.endGap)}</td>
               </tr>
             </tbody>
@@ -222,7 +242,7 @@ export async function PracticeClosePage({ selected }: { selected?: string }) {
             ))}
           <p className="mt-1 text-muted-foreground">
             Closest readings within 12 hours of midnight, Arizona time. Card balances show debt. Difference is
-            bank minus ledger.
+            bank minus ledger after verified timing.
           </p>
           {open.map((a) => (
             <AccountRow key={a.id} a={a} context={context} closed={closed} />
@@ -267,6 +287,22 @@ export async function PracticeClosePage({ selected }: { selected?: string }) {
                   <p className="mt-2 break-all text-muted-foreground">
                     {r.accounts.find((a) => a.id === e.bankId)?.label} · {e.recordId}
                   </p>
+                  {e.problem === "dateShift" && (
+                    <p className="mt-1">
+                      Journal {e.postedOn} · Bank {e.date}
+                      {e.kind ? "" : " · Needs reconciliation"}
+                    </p>
+                  )}
+                  {e.problem === "removed" && (
+                    <p className="mt-1">
+                      {e.amount ? (e.amount < 0 ? "Credit · " : "Charge · ") : ""}
+                      {e.kind === "statement_line"
+                        ? "Statement line unconfirmed"
+                        : r.accounts.find((a) => a.id === e.bankId)?.resolution
+                          ? "No unique match. Review the original posting and any replacement."
+                          : "Statement balances not recorded"}
+                    </p>
+                  )}
                   {e.description &&
                     !["removed", "missingAccount", "excludedPosted"].includes(e.problem) &&
                     e.date.startsWith(period) && (
@@ -281,14 +317,16 @@ export async function PracticeClosePage({ selected }: { selected?: string }) {
                   {e.kind && !closed && (
                     <EvidenceForm
                       {...context}
-                      mode="decision"
+                      mode={e.kind === "statement_line" ? "statement_line" : "decision"}
                       issue={e.key}
                       label={
-                        e.kind === "distinct"
-                          ? "Confirm distinct charges"
-                          : e.kind === "exclusion"
-                            ? "Verify exclusion"
-                            : "Verify timing"
+                        e.kind === "statement_line"
+                          ? "Confirm statement line"
+                          : e.kind === "distinct"
+                            ? "Confirm distinct charges"
+                            : e.kind === "exclusion"
+                              ? "Verify exclusion"
+                              : "Verify timing for both months"
                       }
                     />
                   )}
@@ -328,7 +366,8 @@ export async function PracticeClosePage({ selected }: { selected?: string }) {
                 .filter((e) => e.resolution)
                 .map((e) => (
                   <p className="mt-2 break-words" key={e.key}>
-                    {e.date} · {e.label} · {e.resolution?.evidence}
+                    {e.date} · {e.label} {e.problem === "dateShift" && "(journal " + e.postedOn + ")"} ·{" "}
+                    {e.resolution?.evidence}
                   </p>
                 ))}
             </details>

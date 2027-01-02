@@ -28,6 +28,7 @@ const release = [
   "20270102071546_practice_asset_workpapers.sql",
   "20270102073740_practice_invoice_files.sql",
   "20270102074306_practice_recovery_key.sql",
+  "20270102081651_practice_bank_line_evidence.sql",
 ];
 
 async function readback(db: PGlite, original: Source): Promise<Source> {

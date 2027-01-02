@@ -6,6 +6,7 @@ import { requireFinanceAdmin } from "./finance-admin";
 import { practiceLedger, practiceRows, consistentRead, type AdminDb } from "./finance-data";
 import { readingSchema, resolutionSchema } from "./practice-close";
 import { boundaries } from "./monthly-close";
+import { reviewRows } from "./close-review";
 import { loadLenderInput } from "./finance-lender-data";
 import { payrollSchema } from "./finance-payroll";
 import { version, status, owner, compareMonth } from "./practice-evidence";
@@ -36,13 +37,16 @@ async function closingRecords(db: AdminDb, period: string) {
         .eq("practice_id", OWNER_BANK_PRACTICE)
         .eq("period", period)
         .order("task"),
-      db
-        .from("financial_balance_snapshots")
-        .select("account_id,synced_at,balance_cents", { count: "exact" })
-        .eq("practice_id", OWNER_BANK_PRACTICE)
-        .gte("synced_at", dates.opening + "T19:00:00Z")
-        .lte("synced_at", dates.follow + "T19:00:00Z")
-        .order("id"),
+      reviewRows((start, end) =>
+        db
+          .from("financial_balance_snapshots")
+          .select("id,account_id,synced_at,balance_cents", { count: "exact" })
+          .eq("practice_id", OWNER_BANK_PRACTICE)
+          .gte("synced_at", dates.opening + "T19:00:00Z")
+          .lte("synced_at", dates.follow + "T19:00:00Z")
+          .order("id")
+          .range(start, end),
+      ),
       db
         .from("financial_close_versions")
         .select("period,fingerprint,signed_at,notes,signed_by", { count: "exact" })
@@ -52,10 +56,10 @@ async function closingRecords(db: AdminDb, period: string) {
       practiceRows(db, "accounting_payroll_runs", "*", payrollSchema),
       loadLenderInput(db),
     ]);
-  for (const r of [refs, bounds, signatures])
+  for (const r of [refs, signatures])
     if (r.error || r.count !== r.data?.length) throw Error("Incomplete close evidence");
   const reviews = review.array().parse(refs.data);
-  const readings = readingSchema.array().parse(bounds.data);
+  const readings = readingSchema.array().parse(bounds);
   const versions = version.array().parse(signatures.data);
   return {
     reviews,

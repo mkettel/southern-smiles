@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { reviewHref } from "@/lib/close-review";
+import { lastClosedMonth } from "@/lib/practice-close";
 import { z } from "zod";
 import { FinancialWorkspaceShell } from "@/components/financial/financial-workspace-shell";
 import { requireFinanceAdmin } from "@/lib/finance-admin";
@@ -162,6 +164,20 @@ export default async function IntegrityPage({
                           </p>
                         )}
                         {row?.review_note && <p>{row.review_note}</p>}
+                        {row &&
+                          !row.is_removed &&
+                          account?.is_active &&
+                          account.included_in_bookkeeping &&
+                          f.date >= "2026-09-01" &&
+                          f.date.slice(0, 7) <= lastClosedMonth() && (
+                            <Link
+                              className="inline-block py-1 text-foreground underline"
+                              prefetch={false}
+                              href={reviewHref(f.date.slice(0, 7), row.id)}
+                            >
+                              View transaction
+                            </Link>
+                          )}
                         <p className="break-all">Source: {f.recordId}</p>
                         {f.entryId && <p className="break-all">Journal: {f.entryId}</p>}
                       </div>

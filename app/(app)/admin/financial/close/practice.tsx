@@ -9,6 +9,7 @@ import { money, stamp, action, field } from "@/lib/finance-display";
 import { boundaries } from "@/lib/monthly-close";
 import { EvidenceForm } from "./evidence-form";
 import { PayrollSection } from "./payroll";
+import { reviewHref } from "@/lib/close-review";
 type Context = { period: string; revision: number; version: string };
 
 function AccountRow({ a, context, closed }: { a: BankProof; context: Context; closed: boolean }) {
@@ -16,10 +17,10 @@ function AccountRow({ a, context, closed }: { a: BankProof; context: Context; cl
   return (
     <details className="border-b py-3">
       <summary className="cursor-pointer">
-        <span className="ml-1 inline-flex max-w-full flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="ml-1 inline-flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-x-3 gap-y-1 align-top">
           <span className="font-medium">{a.label}</span>
           <span className="text-muted-foreground">
-            {a.kind === "offline" ? "Offline" : a.count + " transactions"}
+            {a.kind === "offline" ? "Offline" : a.count + (a.count === 1 ? " transaction" : " transactions")}
           </span>
           <span className="flex flex-wrap items-center gap-1.5 tabular-nums">
             {ok ? (
@@ -112,6 +113,17 @@ export async function PracticeClosePage({ selected }: { selected?: string }) {
   const open = r.accounts.filter((a) => a.status === "open");
   const exceptions = r.exceptions.filter((e) => !e.resolution);
   const missing = r.pairs.filter((p) => !p.ok);
+  const waiting = exceptions.filter((e) => e.problem === "pending");
+  const ownerItems = exceptions.filter((e) => e.problem !== "pending");
+  const checks = [
+    ["handoff", "Handoff", r.overlap.filter((o) => !o.resolution).length],
+    ["balances", "Balances", open.length],
+    ["activity", "Transactions", ownerItems.length + missing.length],
+    ["pending", "Awaiting settlement", waiting.length],
+    ["support", "Bank feeds", r.controls.filter((c) => c.key === "sync" && c.status === "open").length],
+    ["payroll", "Payroll", data.payroll.control.status === "open" ? 1 : 0],
+    ["lenders", "Loans", r.controls.filter((c) => c.key.startsWith("lender:") && c.status === "open").length],
+  ] as const;
   return (
     <FinancialWorkspaceShell active="close">
       <section className="space-y-6 text-sm">
@@ -147,13 +159,28 @@ export async function PracticeClosePage({ selected }: { selected?: string }) {
             <button className={action}>Compare</button>
           </form>
         </header>
-        <dl className="grid gap-4 border-y py-4 sm:grid-cols-2 xl:grid-cols-4">
+        {checks.some(([, , count]) => count > 0) && (
+          <nav
+            aria-label="Outstanding checks"
+            className="flex flex-wrap items-center gap-x-4 gap-y-2 border-l-2 border-amber-500 pl-3"
+          >
+            <strong>Open checks</strong>
+            {checks
+              .filter(([, , count]) => count > 0)
+              .map(([id, label, count]) => (
+                <a key={id} href={"#" + id} className="font-medium underline underline-offset-4">
+                  {label} ({count})
+                </a>
+              ))}
+          </nav>
+        )}
+        <dl className="grid grid-cols-2 gap-4 border-y py-4 xl:grid-cols-4">
           {[
             ["Matched balances", r.accounts.length - open.length + " of " + r.accounts.length],
             ["Settled bank items", r.matched + " of " + r.settled + " matched"],
             [
               "Transfers and card payments",
-              r.pairs.length - missing.length + " of " + r.pairs.length + " paired",
+              r.pairs.length ? r.pairs.length - missing.length + " of " + r.pairs.length + " paired" : "None",
             ],
             ["Balance sheet difference", money(r.statement.balance.difference)],
           ].map(([label, value]) => (
@@ -164,7 +191,7 @@ export async function PracticeClosePage({ selected }: { selected?: string }) {
           ))}
         </dl>
         {r.overlap.some((o) => !o.resolution) && (
-          <div className="space-y-1 border-l-2 border-amber-500 pl-3">
+          <div id="handoff" className="scroll-mt-24 space-y-1 border-l-2 border-amber-500 pl-3">
             <h3 className="font-semibold">Possible overlap at handoff</h3>
             {r.overlap
               .filter((o) => !o.resolution)
@@ -182,7 +209,9 @@ export async function PracticeClosePage({ selected }: { selected?: string }) {
           </div>
         )}
         <div>
-          <h3 className="font-semibold">Balances to review ({open.length})</h3>
+          <h3 id="balances" className="scroll-mt-24 font-semibold">
+            Balances to review ({open.length})
+          </h3>
           {r.overlap
             .filter((o) => o.resolution)
             .map((o) => (
@@ -198,21 +227,23 @@ export async function PracticeClosePage({ selected }: { selected?: string }) {
           {open.map((a) => (
             <AccountRow key={a.id} a={a} context={context} closed={closed} />
           ))}
-          <details className="mt-3">
-            <summary className="cursor-pointer font-medium">
-              Matched accounts ({r.accounts.length - open.length})
-            </summary>
-            {r.accounts
-              .filter((a) => a.status === "verified")
-              .map((a) => (
-                <AccountRow key={a.id} a={a} context={context} closed={closed} />
-              ))}
-          </details>
+          {r.accounts.length > open.length && (
+            <details className="mt-3">
+              <summary className="cursor-pointer font-medium">
+                Matched accounts ({r.accounts.length - open.length})
+              </summary>
+              {r.accounts
+                .filter((a) => a.status === "verified")
+                .map((a) => (
+                  <AccountRow key={a.id} a={a} context={context} closed={closed} />
+                ))}
+            </details>
+          )}
         </div>
-        <div className="space-y-3">
+        <div id="activity" className="scroll-mt-24 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-semibold">Transaction exceptions ({exceptions.length})</h3>
-            <Link href="/admin/financial-transactions" className="underline">
+            <h3 className="font-semibold">Transaction exceptions ({ownerItems.length + missing.length})</h3>
+            <Link href={reviewHref(period)} prefetch={false} className="underline">
               Bookkeeping
             </Link>
           </div>
@@ -222,20 +253,31 @@ export async function PracticeClosePage({ selected }: { selected?: string }) {
             </p>
           ))}
           <ul className="divide-y">
-            {exceptions.map((e) => (
+            {ownerItems.map((e) => (
               <li key={e.key} className="py-2">
                 <details>
                   <summary className="cursor-pointer">
-                    <span className="ml-1 inline-flex max-w-full flex-wrap gap-x-3 gap-y-1">
+                    <span className="ml-1 inline-flex max-w-[calc(100%-1.5rem)] flex-wrap gap-x-3 gap-y-1 align-top">
                       <span>{e.date}</span>
                       <span className="font-medium">{e.label}</span>
                       {e.amount !== null && <span className="tabular-nums">{money(Math.abs(e.amount))}</span>}
-                      <span className="break-words text-muted-foreground">{e.description}</span>
+                      <span className="min-w-0 break-all text-muted-foreground">{e.description}</span>
                     </span>
                   </summary>
                   <p className="mt-2 break-all text-muted-foreground">
                     {r.accounts.find((a) => a.id === e.bankId)?.label} · {e.recordId}
                   </p>
+                  {e.description &&
+                    !["removed", "missingAccount", "excludedPosted"].includes(e.problem) &&
+                    e.date.startsWith(period) && (
+                      <Link
+                        className="my-2 inline-block underline"
+                        prefetch={false}
+                        href={reviewHref(period, e.recordId)}
+                      >
+                        View transaction
+                      </Link>
+                    )}
                   {e.kind && !closed && (
                     <EvidenceForm
                       {...context}
@@ -254,6 +296,31 @@ export async function PracticeClosePage({ selected }: { selected?: string }) {
               </li>
             ))}
           </ul>
+          {waiting.length > 0 && (
+            <section id="pending" className="scroll-mt-24">
+              <details>
+                <summary className="cursor-pointer font-medium">
+                  Awaiting bank settlement ({waiting.length}) · sign-off on hold
+                </summary>
+                <ul className="mt-2 divide-y">
+                  {waiting.map((e) => (
+                    <li key={e.key} className="flex flex-wrap items-center gap-x-3 py-2">
+                      <span>{e.date}</span>
+                      <span className="min-w-0 break-all">{e.description}</span>
+                      <span className="tabular-nums">
+                        {money(e.amount === null ? null : Math.abs(e.amount))}
+                      </span>
+                      {e.date.startsWith(period) && (
+                        <Link className="underline" prefetch={false} href={reviewHref(period, e.recordId)}>
+                          View transaction
+                        </Link>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </section>
+          )}
           {r.exceptions.some((e) => e.resolution) && (
             <details>
               <summary className="cursor-pointer">Reviewed exceptions</summary>
@@ -267,7 +334,7 @@ export async function PracticeClosePage({ selected }: { selected?: string }) {
             </details>
           )}
         </div>
-        <div className="space-y-2">
+        <div id="support" className="scroll-mt-24 space-y-2">
           <h3 className="font-semibold">Ledger and supporting records</h3>
           <p>
             Net income {money(r.statement.profit.net)} · Assets {money(r.statement.balance.assets)} ·
@@ -287,7 +354,9 @@ export async function PracticeClosePage({ selected }: { selected?: string }) {
               </p>
             ))}
         </div>
-        <PayrollSection pay={data.payroll} revision={revision} closed={closed} />
+        <div id="payroll" className="scroll-mt-24">
+          <PayrollSection pay={data.payroll} revision={revision} closed={closed} />
+        </div>
         <LenderSection data={data.lenders} revision={revision} />
         {reviews.length > 0 && (
           <details>

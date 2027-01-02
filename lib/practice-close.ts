@@ -254,7 +254,8 @@ export function practiceClose(period: string, input: FinanceInput, evidence: Evi
     const sign = a.account_type === "credit" ? -1 : a.account_type === "depository" ? 1 : 0;
     compare(
       a.id,
-      (a.nickname || a.name) + (a.mask ? " · " + a.mask : ""),
+      (a.nickname || a.name) +
+        (a.mask && !(a.nickname || a.name).trim().endsWith(a.mask) ? " · " + a.mask : ""),
       sign,
       [...group, ...linked],
       bases.length === 1 && !!sign,

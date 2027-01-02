@@ -1,0 +1,161 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import {
+  core,
+  practice,
+  sha,
+  tableList,
+  verifySource,
+  type Source,
+} from "../scripts/finance-recovery/source";
+import { prepare, seal, openArchive, verifyArchive } from "../scripts/finance-recovery/archive";
+import { recoveryHealth, type RecoveryEvent } from "./finance-recovery";
+import { PGlite } from "@electric-sql/pglite";
+import { readFileSync } from "node:fs";
+
+const pdf = Buffer.from("%PDF-1.7\nexample\n%%EOF");
+const invoice = {
+  id: "15368805-2382-4435-98b9-31e6fb947614",
+  practice_id: practice,
+  resend_email_id: "m",
+  attachment_count: 1,
+  attachments: [{ id: "doc", content_type: "application/pdf", filename: "invoice.pdf", size: pdf.length }],
+};
+function fixture(change: Record<string, unknown[]> = {}): Source {
+  const rows: Record<string, unknown[]> = {
+    practices: [{ id: practice }],
+    supply_invoice_events: [invoice],
+    ...change,
+  };
+  const data = Object.fromEntries(tableList(core).map((name) => [name, JSON.stringify(rows[name] ?? [])]));
+  return {
+    data,
+    manifest: Object.entries(data).map(([name, file]) => ({
+      name,
+      n: JSON.parse(file).length,
+      bytes: Buffer.byteLength(file),
+      hash: sha(file),
+    })),
+    captured: "2027-01-01T13:00:00Z",
+    snapshot: "test",
+    version: "17",
+    catalog: core.map((name) => ({
+      name,
+      columns: [{ name: "id", type: "uuid", required: true, default: null }],
+      constraints: [],
+      indexes: [],
+      triggers: [],
+      policies: [],
+      grants: [],
+      rls: true,
+    })),
+    routines: "[]",
+  };
+}
+const keys = () =>
+  generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
+test("independent key is required to recover the encrypted archive, including documents", async () => {
+  const pair = keys();
+  const archive = await prepare(fixture(), async () => pdf);
+  assert.deepEqual(archive.missing, []);
+  const sealed = await seal(archive, pair.publicKey);
+  assert(!sealed.includes("invoice.pdf"));
+  assert.deepEqual(await openArchive(sealed, pair.privateKey), archive);
+  await assert.rejects(openArchive(sealed, keys().privateKey));
+  const pieces = sealed.split(".");
+  pieces[3] = (pieces[3][0] === "a" ? "b" : "a") + pieces[3].slice(1);
+  await assert.rejects(openArchive(pieces.join("."), pair.privateKey));
+  archive.documents[0].content = "bad";
+  assert.throws(() => verifyArchive(archive), /checksum/);
+});
+test("unavailable attachments are partial, never silently complete", async () => {
+  const partial = await prepare(fixture(), async () => Buffer.alloc(pdf.length));
+  assert.equal(partial.missing.length, 1);
+  verifyArchive(partial);
+  partial.missing = [];
+  assert.throws(() => verifyArchive(partial), /inventory/);
+  await assert.rejects(prepare(fixture({ supply_invoice_events: [invoice, invoice] })), /Duplicate/);
+});
+test("fail closed on table drift, changes after the anchor, token leaks and mixed tenants", () => {
+  assert.throws(() => tableList([...core, "financial_new"]), /inventory/);
+  const bad = fixture();
+  bad.data.financial_transactions = "[{}]";
+  assert.throws(() => verifySource(bad), /checksum/);
+  assert.throws(
+    () =>
+      verifySource(
+        fixture({ financial_connections: [{ practice_id: practice, access_token_ciphertext: "not empty" }] }),
+      ),
+    /Unsafe/,
+  );
+  assert.throws(
+    () => verifySource(fixture({ financial_accounts: [{ practice_id: "another" }] })),
+    /boundary/,
+  );
+  assert.throws(
+    () =>
+      verifySource(fixture({ owner_bank_snapshots: [{ account_balances: [{ account_id: "elsewhere" }] }] })),
+    /snapshot/,
+  );
+  assert.throws(
+    () => verifySource(fixture({ financial_loan_auto_postings: [{ schedule_entry_id: "foreign" }] })),
+    /loan/,
+  );
+});
+const now = Date.parse("2027-01-01T13:01:00Z");
+const ok: RecoveryEvent = {
+  kind: "backup",
+  outcome: "verified",
+  captured_at: "2027-01-01T13:00:00Z",
+  finished_at: "2027-01-01T13:00:01Z",
+  archive_sha256: "d".repeat(64),
+  table_count: 30,
+  row_count: 12,
+  documents: 1,
+  missing_documents: 0,
+  step: "complete",
+  elapsed_ms: 1000,
+};
+test("temporary drills cannot satisfy backup and retained-key requirements", () => {
+  assert.equal(recoveryHealth([{ ...ok, kind: "drill" }], now).alerts.length, 2);
+  const both: RecoveryEvent[] = [ok, { ...ok, kind: "restore" }];
+  assert.deepEqual(recoveryHealth(both, now).alerts, []);
+  assert.equal(recoveryHealth(both, now + 91 * 86400000).alerts.length, 2);
+  assert.match(
+    recoveryHealth([{ ...ok, outcome: "partial", missing_documents: 1 }], now).alerts[0],
+    /missing/,
+  );
+  assert.match(
+    recoveryHealth(
+      [...both, { ...ok, outcome: "failed", step: "seal", finished_at: new Date(now).toISOString() }],
+      now,
+    ).alerts[0],
+    /failed/,
+  );
+});
+test("status table only permits aggregate append and read by service role", async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(
+      "create role anon; create role authenticated; create role service_role bypassrls; create table practices(id uuid primary key)",
+    );
+    await db.exec(readFileSync("supabase/migrations/20270102062711_financial_recovery_events.sql", "utf8"));
+    const result = await db.query(`select rolname,
+      has_table_privilege(rolname,'financial_recovery_events','select') as r,
+      has_table_privilege(rolname,'financial_recovery_events','insert') as w,
+      has_table_privilege(rolname,'financial_recovery_events','update,delete,truncate') as d
+      from pg_roles where rolname in ('service_role','authenticated','anon') order by rolname`);
+    assert.deepEqual(result.rows, [
+      { rolname: "anon", r: false, w: false, d: false },
+      { rolname: "authenticated", r: false, w: false, d: false },
+      { rolname: "service_role", r: true, w: true, d: false },
+    ]);
+  } finally {
+    await db.close();
+  }
+});

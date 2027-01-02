@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>org.survivalboard.ssmiles.finance</string>
+  <key>WorkingDirectory</key><string>__CHECKOUT__</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__NODE__</string>
+    <string>--env-file=__CONFIG__</string>
+    <string>--import</string><string>tsx</string>
+    <string>scripts/finance-recovery/run.ts</string>
+    <string>backup</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>2</integer><key>Minute</key><integer>15</integer></dict>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardErrorPath</key><string>__PRIVATE_DIR__/errors.log</string>
+  <key>StandardOutPath</key><string>__PRIVATE_DIR__/receipts.log</string>
+</dict>
+</plist>

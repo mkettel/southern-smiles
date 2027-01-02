@@ -5,7 +5,7 @@ import { cashFlowToday } from "../../lib/financial-cash-flow";
 import { payloadSql, sha, verifySource, type Source } from "./source";
 
 import { readLedger, packageInput } from "./snapshot-input";
-import { buildReports, reportDates } from "../../lib/finance-package";
+import { buildReports, reportDates, type Reports } from "../../lib/finance-package";
 import { lastClosedMonth } from "../../lib/practice-close";
 export { readLedger } from "./snapshot-input";
 
@@ -13,6 +13,7 @@ export function reportFingerprints(
   data: Source["data"],
   captured: string,
   states?: Source["connectionStates"],
+  onPackage?: (pack: Reports) => void,
 ) {
   const raw = readLedger(data);
   const full = buildAccountantPackage({ ...raw, from: "0001-01-01", through: "9999-12-31" });
@@ -36,6 +37,7 @@ export function reportFingerprints(
         JSON.parse(data.accounting_change_history ?? "[]").length,
       );
       packages[year] = { worksheets: pack.tables.length, digest: pack.digest };
+      onPackage?.(pack);
     }
     const s = statements(effective, from, through);
     periods[year] = hash({

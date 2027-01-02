@@ -1,0 +1,65 @@
+import fs from "node:fs";
+import path from "node:path";
+import { sha } from "./source";
+
+// Only operator-selected, local, owner-only paths. The parent of a new
+// extraction must already be private; never reuse a directory or follow a link.
+export function privateFolder(name: string, create = false) {
+  if (!name || !path.isAbsolute(name) || path.resolve(name) !== name)
+    throw Error("Use a canonical absolute path");
+  const parent = create ? path.dirname(name) : name;
+  const stat = fs.lstatSync(parent);
+  if (
+    !stat.isDirectory() ||
+    stat.uid !== process.getuid?.() ||
+    stat.mode & 0o077 ||
+    fs.realpathSync(parent) !== parent
+  )
+    throw Error("Private directory required");
+  for (let d = parent; ; d = path.dirname(d)) {
+    if (d === process.cwd() || fs.existsSync(path.join(d, ".git")))
+      throw Error("Outside working copies only");
+    if (d === path.dirname(d)) break;
+  }
+  if (create) fs.mkdirSync(name, { mode: 0o700 });
+  return name;
+}
+
+export function readLocal(file: string, maxBytes: number) {
+  if (!path.isAbsolute(file) || fs.realpathSync(file) !== file) throw Error("Unexpected file location");
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    const stat = fs.fstatSync(fd);
+    if (
+      !stat.isFile() ||
+      stat.nlink !== 1 ||
+      stat.uid !== process.getuid?.() ||
+      stat.mode & 0o077 ||
+      !stat.size ||
+      stat.size > maxBytes
+    )
+      throw Error("Only private regular files are allowed");
+    const data = fs.readFileSync(fd);
+    if (data.length !== stat.size) throw Error("File changed");
+    return data;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export function checkedLocal(file: string, digest: string, limit: number) {
+  if (!/^[0-9a-f]{64}$/.test(digest)) throw Error("Independent digest required");
+  const data = readLocal(file, limit);
+  if (sha(data) !== digest) throw Error("Local checksum mismatch");
+  return data;
+}
+
+export function writeMember(dir: string, name: string, value: Buffer | string) {
+  if (!/^[a-z0-9][a-z0-9_.-]{0,148}$/.test(name)) throw Error("Invalid member");
+  const data = Buffer.from(value);
+  const file = path.join(dir, name);
+  const digest = sha(data);
+  fs.writeFileSync(file, data, { mode: 0o600, flag: "wx", flush: true });
+  checkedLocal(file, digest, data.length);
+  return { name, sha256: digest, bytes: data.length };
+}

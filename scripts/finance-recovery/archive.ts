@@ -3,15 +3,24 @@ import { gzipSync, gunzipSync } from "node:zlib";
 import { invoiceRefs, missingOriginals, validateFile, type DocRef } from "../../lib/finance-originals";
 export { invoiceReader } from "../../lib/finance-originals";
 import { practice, sha, verifySource, type Source } from "./source";
+import { verifiedWorkpapers, type Workpapers } from "./workpapers";
 
 const purpose = "board-finance-v1";
+const maxExpanded = 512 * 1024 * 1024;
 const algorithm = "RSA-OAEP-256";
 function references(s: Source) {
   const refs = invoiceRefs(JSON.parse(s.data.supply_invoice_events));
   return missingOriginals(refs, JSON.parse(s.data.accounting_invoice_files ?? "[]"), true);
 }
 type Doc = { key: string; sha256: string; content: string };
-export type Archive = { version: 1; practice: string; source: Source; documents: Doc[]; missing: string[] };
+export type Archive = {
+  version: 1;
+  practice: string;
+  source: Source;
+  documents: Doc[];
+  missing: string[];
+  workpapers?: Workpapers;
+};
 
 export async function prepare(source: Source, get?: (r: DocRef) => Promise<Buffer>): Promise<Archive> {
   verifySource(source);
@@ -39,6 +48,7 @@ export async function prepare(source: Source, get?: (r: DocRef) => Promise<Buffe
 export function verifyArchive(archive: Archive) {
   if (archive.version !== 1 || archive.practice !== practice) throw Error("Wrong archive");
   verifySource(archive.source);
+  if (archive.workpapers !== undefined) verifiedWorkpapers(archive.workpapers);
   const refs = references(archive.source);
   const files = new Map(archive.documents.map((f) => [f.key, f]));
   const missing = new Set(archive.missing);
@@ -53,7 +63,8 @@ export function verifyArchive(archive: Archive) {
     if (!file && missing.has(ref.key)) continue;
     if (!file || missing.has(ref.key)) throw Error("Untracked attachment");
     const data = Buffer.from(file.content, "base64");
-    if (sha(data) !== file.sha256) throw Error("Attachment checksum mismatch");
+    if (data.toString("base64") !== file.content || sha(data) !== file.sha256)
+      throw Error("Attachment checksum mismatch");
     validateFile(ref, data);
   }
 }
@@ -61,7 +72,9 @@ export function verifyArchive(archive: Archive) {
 export async function seal(archive: Archive, publicKey: string) {
   verifyArchive(archive);
   const key = await importSPKI(publicKey, algorithm);
-  return new CompactEncrypt(gzipSync(JSON.stringify(archive)))
+  const raw = JSON.stringify(archive);
+  if (Buffer.byteLength(raw) > maxExpanded) throw Error("Archive requires segmentation before retention");
+  return new CompactEncrypt(gzipSync(raw))
     .setProtectedHeader({ alg: algorithm, enc: "A256GCM", typ: purpose })
     .encrypt(key);
 }
@@ -73,7 +86,7 @@ export async function openArchive(encrypted: string, privateKey: string): Promis
     contentEncryptionAlgorithms: ["A256GCM"],
   });
   if (protectedHeader.typ !== purpose) throw Error("Unexpected archive format");
-  const data = JSON.parse(gunzipSync(plaintext, { maxOutputLength: 512 * 1024 * 1024 }).toString("utf8"));
+  const data = JSON.parse(gunzipSync(plaintext, { maxOutputLength: maxExpanded }).toString("utf8"));
   verifyArchive(data);
   return data;
 }

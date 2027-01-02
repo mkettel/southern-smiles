@@ -1,8 +1,9 @@
 import { PGlite } from "@electric-sql/pglite";
+import { migrationSummary } from "./migrations";
 import { buildAccountantPackage } from "../../lib/accountant-package";
 import { effectiveLedger, statements } from "../../lib/finance-statements";
 import { cashFlowToday } from "../../lib/financial-cash-flow";
-import { payloadSql, sha, verifySource, type Source } from "./source";
+import { readbackSql, sha, verifySource, type Source } from "./source";
 
 import { readLedger, packageInput } from "./snapshot-input";
 import { buildReports, reportDates, type Reports } from "../../lib/finance-package";
@@ -107,11 +108,7 @@ export async function restore(source: Source, inspect?: (db: PGlite) => Promise<
       // Verify already-redacted historical rows byte-for-byte. Running a new
       // capture projection here could silently hide an altered status or
       // make an older, valid archive impossible to restore.
-      const query =
-        name === "financial_connections"
-          ? "select coalesce(jsonb_agg(to_jsonb(t) order by t.id),'[]')::text as body from public.financial_connections t"
-          : `SELECT convert_from(payload,'UTF8') AS body FROM (${payloadSql(name)}) data`;
-      const { rows } = await db.query<{ body: string }>(query);
+      const { rows } = await db.query<{ body: string }>(readbackSql(name));
       restored[name] = rows[0].body;
       if (sha(restored[name]) !== sha(source.data[name])) throw Error("Round trip mismatch");
     }
@@ -126,6 +123,7 @@ export async function restore(source: Source, inspect?: (db: PGlite) => Promise<
       tables: tables.length,
       rows: source.manifest.reduce((sum, t) => sum + t.n, 0),
       foreignKeys,
+      ...(source.migrations ? { migrations: migrationSummary(source.migrations) } : {}),
       ...reproduced,
     };
   } catch (e) {

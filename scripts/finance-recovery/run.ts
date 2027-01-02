@@ -86,7 +86,10 @@ async function run() {
     if (mode === "backup") requireReleaseScope(source.catalog, beforeUpgrade);
     step = "documents";
     const get = process.env.RESEND_API_KEY ? invoiceReader(process.env.RESEND_API_KEY) : undefined;
-    archive = await prepare(source, get);
+    archive = await prepare(source, get, {
+      directory: process.env.FINANCE_MAIL_DIR,
+      sha256: process.env.FINANCE_MAIL_INDEX_SHA256,
+    });
     const extra = collectWorkpapers(
       process.env.FINANCE_EVIDENCE_DIR,
       process.env.FINANCE_EVIDENCE_INDEX_SHA256,

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { csvBundle } from "../../lib/finance-download";
 import { invoiceRefs, readOriginal, type InvoiceFile } from "../../lib/finance-originals";
 import { openArchive, type Archive } from "./archive";
+import type { MailFile } from "./invoice-mail";
 import { checkedLocal, privateFolder, writeMember } from "./local-files";
 import { reportFingerprints, restore } from "./restore";
 import { practice, sha, verifySource, type Source } from "./source";
@@ -38,8 +39,14 @@ function documentIndex(archive: Archive, save: (name: string, data: Buffer) => v
     files.set(file.event_id + "/" + file.attachment_id, file);
   }
   const external = new Map(archive.documents.map((f) => [f.key, f]));
-  const docs: { type: string; relation: string; member: string | null; sha256: string | null }[] = [];
-  const add = (type: string, relation: string, data?: Buffer) => {
+  const docs: {
+    type: string;
+    relation: string;
+    member: string | null;
+    sha256: string | null;
+    mail?: MailFile["mail"];
+  }[] = [];
+  const add = (type: string, relation: string, data?: Buffer, mail?: MailFile["mail"]) => {
     // Never use untrusted filenames or e-mail attachment IDs as paths.
     const extension =
       data?.subarray(0, 5).toString() === "%PDF-"
@@ -49,7 +56,7 @@ function documentIndex(archive: Archive, save: (name: string, data: Buffer) => v
           : "bin";
     const member = data ? "document-" + String(docs.length + 1).padStart(5, "0") + "." + extension : null;
     if (member && data) save(member, data);
-    docs.push({ type, relation, member, sha256: data ? sha(data) : null });
+    docs.push({ type, relation, member, sha256: data ? sha(data) : null, mail });
   };
   for (const ref of invoiceRefs(JSON.parse(archive.source.data.supply_invoice_events))) {
     const stored = files.get(ref.key),
@@ -59,7 +66,7 @@ function documentIndex(archive: Archive, save: (name: string, data: Buffer) => v
       : extra
         ? Buffer.from(extra.content, "base64")
         : undefined;
-    add("supplier", ref.key, data);
+    add("supplier", ref.key, data, extra?.mail);
   }
   for (const file of JSON.parse(archive.source.data.accounting_adjustment_files ?? "[]")) {
     const data = Buffer.from(file.pdf_base64, "base64");

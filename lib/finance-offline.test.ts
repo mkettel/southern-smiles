@@ -14,6 +14,7 @@ import { readFinanceInput } from "../scripts/finance-recovery/snapshot-input";
 import { checkedLocal, privateFolder, writeMember } from "../scripts/finance-recovery/local-files";
 import { prepare, seal } from "../scripts/finance-recovery/archive";
 import { sha, practice } from "../scripts/finance-recovery/source";
+import { migrationHistory } from "../scripts/finance-recovery/migrations";
 import { collectWorkpapers, verifiedWorkpapers } from "../scripts/finance-recovery/workpapers";
 
 function dir() {
@@ -128,6 +129,8 @@ test("portable recovery reloads a durable directory, verifies all reports and re
       privateKeyEncoding: { type: "pkcs8", format: "pem" },
     });
     const source = await recoveryCopy();
+    const sql = "never execute metadata as SQL";
+    source.migrations = migrationHistory([{ name: "001_example.sql", sha256: sha(sql), sql }], []);
     writeMember(root, record.name, proof);
     const workpapers = collectWorkpapers(root, writeIndex(root));
     for (const incomplete of [false, true]) {
@@ -144,6 +147,8 @@ test("portable recovery reloads a durable directory, verifies all reports and re
       assert.equal(recovered.missing, Number(incomplete));
       const { rows, posted, missing } = await verifyOffline(dest, recovered.inventory_sha256);
       assert.equal(posted, 7);
+      const restoredMeta = JSON.parse(fs.readFileSync(path.join(dest, "catalog.json"), "utf8"));
+      assert.deepEqual(restoredMeta.migrations, source.migrations);
       assert.equal(
         rows,
         source.manifest.reduce((a, b) => a + b.n, 0),

@@ -45,17 +45,36 @@ function database(tables: Record<string, object[]>, revisions: number[] = []) {
       let scope: string | undefined,
         select = "";
       const keys: string[] = [];
+      const filters: ((row: object) => boolean)[] = [];
       return {
         select(fields: string) {
           select = fields;
           return this;
         },
-        eq(col: string, id: string) {
+        eq(col: string, id: string | boolean) {
+          if (col === "included_in_bookkeeping") {
+            filters.push((row) => Reflect.get(row, col) === id);
+            return this;
+          }
           assert.equal(col, "practice_id");
           assert.equal(id, pid);
           scope = id;
           if (table === "accounting_change_history") return { count: revisions.shift() ?? null, error: null };
           return this;
+        },
+        in(col: string, ids: string[]) {
+          assert(col === "id" || col === "account_id");
+          filters.push((row) => ids.includes(Reflect.get(row, col)));
+          return this;
+        },
+        is(col: string, value: null) {
+          assert.equal(scope, pid);
+          assert.equal(col, "account_id");
+          assert.equal(select, "id");
+          return {
+            count: tables[table]?.filter((row) => Reflect.get(row, col) === value).length ?? null,
+            error: null,
+          };
         },
         order(key: string) {
           keys.push(key);
@@ -65,7 +84,7 @@ function database(tables: Record<string, object[]>, revisions: number[] = []) {
           assert.equal(scope, pid);
           assert.equal(end - start, 749);
           seen.push(table + ":" + keys.join(",") + ":" + start);
-          const rows = tables[table];
+          const rows = tables[table]?.filter((row) => filters.every((f) => f(row)));
           if (!rows) return { error: "missing", count: null, data: null };
           const data = rows
             .slice(start, start + 1)
@@ -145,4 +164,54 @@ test("practice reports read scoped typed accounts without loading bank transacti
   assert(!seen.some((s) => s.startsWith("financial_transactions:")));
   assert.equal(result.periods[1].netIncomeCents, -125);
   assert.equal(result.periods[1].categories.find((c) => c.id === uid(24))?.detailType, "test");
+});
+test("only linked history survives bank exclusion; unassigned items block reads", async () => {
+  const { input } = sampleData();
+  const excluded = {
+    ...input.accounts[0],
+    id: uid(81),
+    included_in_bookkeeping: false,
+    name: "Hidden account",
+    mask: "4357",
+  };
+  const linked = {
+    ...input.transactions[0],
+    id: uid(82),
+    account_id: excluded.id,
+    name: "Prior ledger item",
+  };
+  const ignored = { ...linked, id: uid(83), name: "Hidden purchase" };
+  const tables = {
+    accounting_journal_entries: input.ledger.entries,
+    accounting_journal_lines: input.ledger.lines,
+    accounting_source_baselines: input.sources,
+    financial_accounts: [...input.accounts, excluded],
+    financial_transactions: [...input.transactions, linked, ignored],
+    accounting_transaction_links: [
+      ...input.links,
+      { ...input.links[0], id: uid(84), financial_transaction_id: linked.id },
+    ],
+    bookkeeping_accounts: input.ledger.bookkeepingAccounts.map((a) => ({
+      ...a,
+      practice_id: pid,
+      account_number: null,
+      detail_type: null,
+      external_source: "manual",
+    })),
+  };
+  const result = await reader.practiceLedger(database(tables).api);
+  assert.deepEqual(
+    Array.from(result.transactions, (t) => t.name),
+    ["Sale", "Prior ledger item"],
+  );
+  assert.equal(result.accounts[1].mask, null);
+  assert.equal(result.accounts[1].is_active, false);
+  assert(!JSON.stringify(result).includes("Hidden"));
+  assert.deepEqual(Array.from(reader.includedBanks(result).ids), [uid(10)]);
+  await assert.rejects(
+    reader.practiceLedger(
+      database({ ...tables, financial_transactions: [{ ...ignored, account_id: null }] }).api,
+    ),
+    /Unassigned/,
+  );
 });

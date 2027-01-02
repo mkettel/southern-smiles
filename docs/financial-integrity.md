@@ -26,6 +26,12 @@ are copied into the practice.
   and date shifts using statements and comparison records. Check cutover dates
   explicitly. Run the same aggregate checks on a read-only snapshot with
   `npx tsx scripts/finance-recovery/audit.ts` using the recovery runbook credentials.
+- Practice ledger readers filter bank activity and readings to included accounts.
+  Excluded banks appear as unnamed structural references. Fetch specific historical
+  transactions only when needed by the journal. Unassigned activity blocks a read.
+  The audit log records bank inclusion changes; excluded details are omitted.
+  Changes to excluded transactions referenced by the ledger still invalidate a
+  review using the record ID without copying unrelated amounts or descriptions.
 
 ## Changes and locks
 

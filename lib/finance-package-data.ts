@@ -1,7 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { requireFinanceAdmin } from "./finance-admin";
-import { consistentRead, practiceLedger, practiceRows } from "./finance-data";
+import { consistentRead, practiceLedger, practiceRows, includedBanks } from "./finance-data";
 import { payrollSchema } from "./finance-payroll";
 import { loadLenderInput } from "./finance-lender-data";
 import { readingSchema, resolutionSchema } from "./practice-close";
@@ -14,8 +14,8 @@ export const loadReports = cache(async (start: string, end: string) => {
   const dates = reportDates(start, end);
   const { supabase: db } = await requireFinanceAdmin();
   const { value, revision } = await consistentRead(db, async () => {
+    const input = await practiceLedger(db);
     const [
-      input,
       assets,
       adjustments,
       docs,
@@ -27,7 +27,6 @@ export const loadReports = cache(async (start: string, end: string) => {
       payrollHistory,
       loanHistory,
     ] = await Promise.all([
-      practiceLedger(db),
       practiceRows(db, "accounting_fixed_assets", Object.keys(assetRecord.shape).join(","), assetRecord),
       practiceRows(
         db,
@@ -39,7 +38,14 @@ export const loadReports = cache(async (start: string, end: string) => {
       practiceRows(db, "accounting_close_resolutions", "*", resolutionSchema),
       practiceRows(db, "financial_connections", Object.keys(status.shape).join(","), status),
       practiceRows(db, "financial_accounts", Object.keys(owner.shape).join(","), owner),
-      practiceRows(db, "financial_balance_snapshots", "account_id,synced_at,balance_cents", readingSchema),
+      practiceRows(
+        db,
+        "financial_balance_snapshots",
+        "account_id,synced_at,balance_cents",
+        readingSchema,
+        "id",
+        includedBanks(input),
+      ),
       practiceRows(
         db,
         "financial_close_versions",

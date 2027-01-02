@@ -3,7 +3,7 @@ import { cache } from "react";
 import { z } from "zod";
 import { OWNER_BANK_PRACTICE } from "./owner-bank-stats";
 import { requireFinanceAdmin } from "./finance-admin";
-import { practiceLedger, practiceRows, consistentRead, type AdminDb } from "./finance-data";
+import { practiceLedger, practiceRows, consistentRead, includedBanks, type AdminDb } from "./finance-data";
 import { readingSchema, resolutionSchema } from "./practice-close";
 import { boundaries } from "./monthly-close";
 import { reviewRows } from "./close-review";
@@ -20,9 +20,10 @@ const review = z.object({
 });
 async function closingRecords(db: AdminDb, period: string) {
   const dates = boundaries(period);
-  const [input, resolutions, connections, accounts, refs, bounds, signatures, payrollHistory, loanHistory] =
+  const input = await practiceLedger(db);
+  const banks = includedBanks(input);
+  const [resolutions, connections, accounts, refs, bounds, signatures, payrollHistory, loanHistory] =
     await Promise.all([
-      practiceLedger(db),
       practiceRows(db, "accounting_close_resolutions", "*", resolutionSchema),
       practiceRows(
         db,
@@ -37,16 +38,19 @@ async function closingRecords(db: AdminDb, period: string) {
         .eq("practice_id", OWNER_BANK_PRACTICE)
         .eq("period", period)
         .order("task"),
-      reviewRows((start, end) =>
-        db
-          .from("financial_balance_snapshots")
-          .select("id,account_id,synced_at,balance_cents", { count: "exact" })
-          .eq("practice_id", OWNER_BANK_PRACTICE)
-          .gte("synced_at", dates.opening + "T19:00:00Z")
-          .lte("synced_at", dates.follow + "T19:00:00Z")
-          .order("id")
-          .range(start, end),
-      ),
+      !banks.ids.length
+        ? []
+        : reviewRows((start, end) =>
+            db
+              .from("financial_balance_snapshots")
+              .select("id,account_id,synced_at,balance_cents", { count: "exact" })
+              .eq("practice_id", OWNER_BANK_PRACTICE)
+              .in("account_id", banks.ids)
+              .gte("synced_at", dates.opening + "T19:00:00Z")
+              .lte("synced_at", dates.follow + "T19:00:00Z")
+              .order("id")
+              .range(start, end),
+          ),
       db
         .from("financial_close_versions")
         .select("period,fingerprint,signed_at,notes,signed_by", { count: "exact" })

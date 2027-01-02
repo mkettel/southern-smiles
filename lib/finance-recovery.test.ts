@@ -214,8 +214,13 @@ test("reject unscoped owner readings and new connection fields before retrieving
     connection_states: "[]",
     version: original.version,
     owner_snapshots_scoped: true,
+    assigned_bank_items: true,
   };
   parseAnchor(tableList(core), anchor);
+  assert.throws(
+    () => parseAnchor(tableList(core), { ...anchor, assigned_bank_items: false }),
+    /Unassigned bank activity/,
+  );
   assert.throws(
     () => parseAnchor(tableList(core), { ...anchor, owner_snapshots_scoped: false }),
     /Unassigned/,

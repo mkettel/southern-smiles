@@ -36,8 +36,10 @@ export async function practiceRows<T extends z.ZodType>(
   fields: string,
   schema: T,
   order: "id" | "signed_at" | "source_sha256" = "id",
+  scope?: { column: "id" | "account_id"; ids: string[] } | { included: boolean },
 ) {
   const items: z.output<T>[] = [];
+  if (scope && "ids" in scope && !scope.ids.length) return items;
   const seen = new Set<string>();
   const keys = order === "signed_at" ? [order, "period"] : [order];
   const select = fields === "*" ? fields : [...new Set([...fields.split(","), ...keys])].join(",");
@@ -49,6 +51,8 @@ export async function practiceRows<T extends z.ZodType>(
       .eq("practice_id", OWNER_BANK_PRACTICE)
       .order(order);
     if (order === "signed_at") query.order("period");
+    if (scope && "ids" in scope) query.in(scope.column, scope.ids);
+    if (scope && "included" in scope) query.eq("included_in_bookkeeping", scope.included);
     const page = await query.range(items.length, items.length + 749);
     if (
       page.error ||
@@ -75,6 +79,36 @@ export async function practiceRows<T extends z.ZodType>(
 }
 
 const parent = z.object({ practice_id: z.literal(OWNER_BANK_PRACTICE) });
+async function financialAccounts(db: AdminDb) {
+  const [current, prior] = await Promise.all([
+    practiceRows(
+      db,
+      "financial_accounts",
+      "id,practice_id,name,nickname,mask,account_type,included_in_bookkeeping,is_active",
+      bankSchema,
+      "id",
+      { included: true },
+    ),
+    practiceRows(
+      db,
+      "financial_accounts",
+      "id,practice_id,account_type,included_in_bookkeeping",
+      parent.extend({ id: z.string(), account_type: z.string(), included_in_bookkeeping: z.literal(false) }),
+      "id",
+      { included: false },
+    ),
+  ]);
+  return [
+    ...current,
+    ...prior.map((a) => ({ ...a, name: "Excluded account", mask: null, nickname: null, is_active: false })),
+  ].sort((a, b) => a.id.localeCompare(b.id));
+}
+export function includedBanks(input: FinanceInput) {
+  return {
+    column: "account_id" as const,
+    ids: input.accounts.filter((a) => a.included_in_bookkeeping).map((a) => a.id),
+  };
+}
 export async function practiceBooks(db: AdminDb) {
   const [entries, lines, books, accounts, sources] = await Promise.all([
     practiceRows(
@@ -100,12 +134,7 @@ export async function practiceBooks(db: AdminDb) {
         external_source: z.enum(["manual", "quickbooks"]),
       }),
     ),
-    practiceRows(
-      db,
-      "financial_accounts",
-      "id,practice_id,name,nickname,mask,account_type,included_in_bookkeeping,is_active",
-      bankSchema,
-    ),
+    financialAccounts(db),
     practiceRows(
       db,
       "accounting_source_baselines",
@@ -128,21 +157,45 @@ export async function practiceBooks(db: AdminDb) {
 }
 
 export async function practiceLedger(db: AdminDb): Promise<FinanceInput> {
-  const [books, transactions, links] = await Promise.all([
+  const [books, links, unassigned] = await Promise.all([
     practiceBooks(db),
-    practiceRows(
-      db,
-      "financial_transactions",
-      "id,practice_id,account_id,provider_transaction_id,connection_id,transaction_date,amount_cents,name,original_description,review_status,review_note,bookkeeping_account_id,pending,is_removed,currency_code",
-      feedSchema,
-    ),
     practiceRows(
       db,
       "accounting_transaction_links",
       "id,practice_id,financial_transaction_id,journal_entry_id",
       linkSchema,
     ),
+    db
+      .from("financial_transactions")
+      .select("id", { head: true, count: "exact" })
+      .eq("practice_id", OWNER_BANK_PRACTICE)
+      .is("account_id", null),
   ]);
+  if (unassigned.error || unassigned.count !== 0) throw Error("Unassigned bank activity");
+  const read = (column: "id" | "account_id", ids: string[]) =>
+    practiceRows(
+      db,
+      "financial_transactions",
+      "id,practice_id,account_id,provider_transaction_id,connection_id,transaction_date,amount_cents,name,original_description,review_status,review_note,bookkeeping_account_id,pending,is_removed,currency_code",
+      feedSchema,
+      "id",
+      { column, ids },
+    );
+  const transactions = await read(
+    "account_id",
+    books.accounts.filter((a) => a.included_in_bookkeeping).map((a) => a.id),
+  );
+  // Keep posted history for a later-deselected bank without reading its other purchases.
+  const required = new Set(links.map((l) => l.financial_transaction_id));
+  for (const entry of books.ledger.entries)
+    if (entry.source_transaction_id) required.add(entry.source_transaction_id);
+  for (const t of transactions) required.delete(t.id);
+  const prior = [...required];
+  for (let i = 0; i < prior.length; i += 50) {
+    const rows = await read("id", prior.slice(i, i + 50));
+    transactions.push(...rows);
+  }
+  transactions.sort((a, b) => a.id.localeCompare(b.id));
   return {
     ...books,
     transactions,

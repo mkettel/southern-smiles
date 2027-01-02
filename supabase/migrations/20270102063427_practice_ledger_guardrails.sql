@@ -55,6 +55,7 @@ declare
   txn_date date;
   actor uuid;
   locked boolean;
+  retain_reference boolean;
 begin
   if tg_op='UPDATE' and old.practice_id<>new.practice_id and tenant in (old.practice_id,new.practice_id)
     then raise exception 'Cannot move rows between practices'; end if;
@@ -154,6 +155,35 @@ begin
     -- Do not blow up the change feed when the only change is a heartbeat.
     if tg_op='UPDATE' and before_row-array['updated_at','last_synced_at','balance_updated_at']
       =after_row-array['updated_at','last_synced_at','balance_updated_at'] then return null; end if;
+    -- The provider can return unrelated accounts under the same connection.
+    -- Track scope changes but never copy excluded balances into practice history.
+    if before_row is not null and before_row->>'included_in_bookkeeping' is distinct from 'true' then
+      before_row:=jsonb_build_object('id',before_row->'id','included_in_bookkeeping',false);
+    end if;
+    if after_row is not null and after_row->>'included_in_bookkeeping' is distinct from 'true' then
+      after_row:=jsonb_build_object('id',after_row->'id','included_in_bookkeeping',false);
+    end if;
+    if before_row is not distinct from after_row then return null; end if;
+  elsif tg_table_name in ('financial_transactions','financial_balance_snapshots') then
+    -- A posted source can belong to a bank later removed from the books.
+    -- Invalidate pending reviews on changes without logging excluded activity.
+    retain_reference:=tg_table_name='financial_transactions' and (
+      (before_row is not null and before_row->>'account_id' is null) or
+      (after_row is not null and after_row->>'account_id' is null) or
+      exists(select from public.accounting_transaction_links l where l.practice_id=tenant
+        and l.financial_transaction_id=coalesce(after_row->>'id',before_row->>'id')::uuid) or
+      exists(select from public.accounting_journal_entries e where e.practice_id=tenant
+        and e.source_transaction_id=coalesce(after_row->>'id',before_row->>'id')::uuid)
+    );
+    if before_row is not null and not exists(select from public.financial_accounts
+        where practice_id=tenant and id=(before_row->>'account_id')::uuid and included_in_bookkeeping) then
+      before_row:=case when retain_reference then jsonb_build_object('id',before_row->'id') end;
+    end if;
+    if after_row is not null and not exists(select from public.financial_accounts
+        where practice_id=tenant and id=(after_row->>'account_id')::uuid and included_in_bookkeeping) then
+      after_row:=case when retain_reference then jsonb_build_object('id',after_row->'id') end;
+    end if;
+    if before_row is null and after_row is null then return null; end if;
   end if;
   insert into public.accounting_change_history(practice_id,relation_name,record_key,operation,actor_id,prior,result)
     values(tenant,tg_table_name,coalesce(after_row->>'id',before_row->>'id',

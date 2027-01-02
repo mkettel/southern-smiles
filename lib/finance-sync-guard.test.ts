@@ -163,3 +163,63 @@ test("a practice bank and a household connection cannot be combined in either di
     await db.close();
   }
 });
+test("deselected bank details are excluded while a journal reference and audit revisions survive", async () => {
+  const db = await practiceDb();
+  try {
+    const capture = async (table: string) => {
+      const result = await db.query<{ body: string }>(
+        "select convert_from(payload,'UTF8') as body from (" + payloadSql(table) + ") x",
+      );
+      return JSON.parse(result.rows[0].body);
+    };
+    const changes = async () =>
+      (await db.query("select relation_name,prior,result from accounting_change_history")).rows;
+    await db.exec(`
+   alter table financial_loan_payments add column financial_transaction_id uuid;
+   create table financial_loan_auto_postings(schedule_entry_id uuid,financial_transaction_id uuid);
+   create table owner_bank_snapshots(week_start date,account_balances jsonb);
+   update financial_accounts set included_in_bookkeeping=false, name='Private account' where id='${uid(11)}';
+  `);
+    const revision = (await changes()).length;
+    await db.exec(`
+   update financial_accounts set mask='8800' where id='${uid(11)}';
+   insert into financial_transactions(id,practice_id,account_id,name,transaction_date) values
+     ('${uid(85)}','${pid}','${uid(11)}','Previously booked','2026-12-02'),
+     ('${uid(86)}','${pid}','${uid(11)}','Private purchase','2026-12-04');
+   insert into financial_balance_snapshots values ('${uid(87)}','${pid}','${uid(11)}',7654321);
+  `);
+    assert.equal((await changes()).length, revision);
+    await db.exec(`
+   insert into financial_transactions(id,practice_id,account_id,name,transaction_date) values
+     ('${uid(84)}','${pid}','${uid(10)}','Business','2026-12-02');
+   insert into financial_balance_snapshots values ('${uid(88)}','${pid}','${uid(10)}',123);
+   insert into accounting_journal_entries(id,practice_id,entry_date,description,source_transaction_id,source_type,status)
+     values ('${uid(89)}','${pid}','2026-12-02','Historical void','${uid(85)}','bank_transaction','voided');
+   insert into owner_bank_snapshots values
+     ('2026-12-01','[{"account_id":"${uid(11)}"}]'), ('2026-12-08','[{"account_id":"${uid(10)}"}]');
+  `);
+    assert.deepEqual(
+      (await capture("financial_transactions")).map((t: { id: string }) => t.id),
+      [uid(84), uid(85)],
+    );
+    assert.equal((await capture("financial_balance_snapshots")).length, 1);
+    assert.equal((await capture("owner_bank_snapshots")).length, 1);
+    const stub = (await capture("financial_accounts"))[1];
+    assert.equal(stub.name, "Excluded account");
+    assert.equal(stub.mask, null);
+    const linkedRevision = (await changes()).length;
+    await db.exec(`update financial_transactions set name='Private details' where id='${uid(85)}'`);
+    const log = await changes();
+    assert.equal(log.length, linkedRevision + 1);
+    assert.doesNotMatch(JSON.stringify(log), /Private|7654321|8800/);
+    await db.exec(
+      `update financial_accounts set included_in_bookkeeping=true, name='Reconnected', mask='1200' where id='${uid(11)}'`,
+    );
+    const renewed = await changes();
+    assert.equal(renewed.length, log.length + 1);
+    assert.doesNotMatch(JSON.stringify(renewed), /Private|7654321|8800/);
+    assert.equal((await capture("financial_balance_snapshots")).length, 2);
+  } finally {
+    await db.close();
+  }
+});

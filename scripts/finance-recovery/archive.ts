@@ -4,6 +4,7 @@ import { invoiceRefs, missingOriginals, validateFile, type DocRef } from "../../
 export { invoiceReader } from "../../lib/finance-originals";
 import { practice, sha, verifySource, type Source } from "./source";
 import { verifiedWorkpapers, type Workpapers } from "./workpapers";
+import { approvedMail, mailProof, type MailFile } from "./invoice-mail";
 
 const purpose = "board-finance-v1";
 const maxExpanded = 512 * 1024 * 1024;
@@ -12,7 +13,7 @@ function references(s: Source) {
   const refs = invoiceRefs(JSON.parse(s.data.supply_invoice_events));
   return missingOriginals(refs, JSON.parse(s.data.accounting_invoice_files ?? "[]"), true);
 }
-type Doc = { key: string; sha256: string; content: string };
+type Doc = { key: string; sha256: string; content: string; mail?: MailFile["mail"] };
 export type Archive = {
   version: 1;
   practice: string;
@@ -22,12 +23,35 @@ export type Archive = {
   workpapers?: Workpapers;
 };
 
-export async function prepare(source: Source, get?: (r: DocRef) => Promise<Buffer>): Promise<Archive> {
+export async function prepare(
+  source: Source,
+  get?: (r: DocRef) => Promise<Buffer>,
+  local?: { directory?: string; sha256?: string },
+): Promise<Archive> {
   verifySource(source);
+  const mail = await approvedMail(
+    JSON.parse(source.data.supply_invoice_events),
+    JSON.parse(source.data.accounting_invoice_files ?? "[]"),
+    local?.directory,
+    local?.sha256,
+  );
   const documents: Doc[] = [],
     missing: string[] = [];
   let bytes = 0;
   for (const ref of references(source)) {
+    const recovered = mail.get(ref.key);
+    if (recovered) {
+      bytes += recovered.bytes.length;
+      if (bytes > 200 * 1024 * 1024) throw Error("Archive requires segmentation");
+      documents.push({
+        key: ref.key,
+        sha256: sha(recovered.bytes),
+        content: recovered.bytes.toString("base64"),
+        mail: recovered.mail,
+      });
+      mail.delete(ref.key);
+      continue;
+    }
     if (!get) {
       missing.push(ref.key);
       continue;
@@ -42,6 +66,7 @@ export async function prepare(source: Source, get?: (r: DocRef) => Promise<Buffe
       missing.push(ref.key);
     }
   }
+  if (mail.size) throw Error("Unmatched recovered mail");
   return { version: 1, practice, source, documents, missing };
 }
 
@@ -62,6 +87,7 @@ export function verifyArchive(archive: Archive) {
     const file = files.get(ref.key);
     if (!file && missing.has(ref.key)) continue;
     if (!file || missing.has(ref.key)) throw Error("Untracked attachment");
+    if (file.mail !== undefined) mailProof.parse(file.mail);
     const data = Buffer.from(file.content, "base64");
     if (data.toString("base64") !== file.content || sha(data) !== file.sha256)
       throw Error("Attachment checksum mismatch");

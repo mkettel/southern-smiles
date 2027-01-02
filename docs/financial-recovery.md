@@ -18,6 +18,22 @@ receipts, database dumps or live invoice fixtures in Git.
   **retry**, not "mostly backed up". Review new tables and columns before
   rollout. Only the Southern Smiles practice is selected. The two shared
   tables without practice IDs are scoped by their linked accounts/schedules.
+- Bank scope follows explicit inclusion in practice bookkeeping, not provider
+  connection ownership alone. Excluded accounts retain only structural stubs
+  and transactions referenced by practice journals, links or loan evidence.
+  Never include unrelated purchases, current balances or names from those
+  feeds. An unassigned transaction or weekly snapshot outside this scope
+  interrupts capture. Rehearse restores against the actual archived rows:
+  the live capture filters never run on the restored readback.
+- New archives also hold 57 pinned practice migration files as **inert**
+  reference material. Each pin covers both filename and exact bytes. A separate
+  inventory includes version, name, statement count and SQL hash for the
+  corresponding hosted registry names; it does not download unrelated SQL.
+  A same-name SQL match ignores surrounding whitespace only. A different
+  timestamp is reported separately. Missing or unequal statements need review,
+  not automatic replay or a registry repair. Neither inventory proves what is
+  installed. Never use the files in an archive to upgrade or recreate the app.
+  Use reviewed source and validate the actual catalog. See [release checks](finance-release.md).
 - Captures the ledgers including voids, source versions, links, approvals,
   vendor and automatic rules, accounts, bank readings, loans, bills, overhead,
   invoice events and purchasing workspace. Identity parents are ID-only stubs;
@@ -136,6 +152,45 @@ The local report cannot detect removal of both a file and all its evidence.
 Keep independent receipt digests and inventory records. Local hashes cannot
 prove private key custody, a second location, or document completeness.
 
+## Optional original supplier email
+
+When the provider cannot return an old attachment, the owner may supply a
+reviewed original raw message from the practice's mailbox. This also works
+with `drill` and `backup --before-upgrade` **without** a schema change. Do not
+use forwarded copies, mail from another practice or recreated invoices.
+Use a different owner-only directory outside Git on encrypted local storage.
+Place the selected original messages as 0600 regular .eml files there,
+with a 0600 `original-mail.json` (example only):
+
+```json
+{
+  "version": 1,
+  "practice": "4410400a-84eb-4984-a7f9-68661bdb5213",
+  "messages": [{
+    "name": "supplier-001.eml",
+    "sha256": "replace-with-the-verified-file-digest"
+  }]
+}
+```
+
+Set FINANCE_MAIL_DIR to the canonical absolute directory and
+FINANCE_MAIL_INDEX_SHA256 to the independently reviewed digest of the
+exact index bytes. Omit both when not in use. The runner does not search
+mail, request access, call links, run attachments, or save the raw message
+in the archive. It requires one original Message-ID, a single matching
+sender and the complete attachment set for the same practice event. Every
+PDF or PNG must match uniquely by original filename, type and length, pass
+format checks and agree with any existing stored checksum. Ambiguity or a
+changed pinned file fails the run. Unprovided originals still count as
+missing when they cannot be fetched. For newly recovered attachments the
+archive retains hashes of the approved message and index alongside each file.
+
+The trusted export and owner review matter: header and size matches do
+not authenticate a sender or prove original bytes in the absence of a
+provider checksum. Keep independent message and receipt digests. This is
+not a provider authentication mechanism or a database write. Do not use
+the generic workpaper list to clear an invoice exception.
+
 ## Optional external workpapers
 
 No desktop or mail search. Only with owner approval, place reviewed practice
@@ -250,19 +305,23 @@ can use these verified rows for a separate clean rebuild as described above.
 ## Pre-migration rehearsal
 
 Run `node --import tsx scripts/finance-recovery/release-check.ts` first.
-This uses a pinned, read-only catalog query. A first rollout expects
-`not installed` (exit 2). `incomplete` (exit 2) lists missing or invalid
+This uses read-only catalog queries. A first rollout expects
+`not installed` and `matchers: true` (exit 2). `incomplete` (exit 2) lists missing or invalid
 controls; stop and investigate instead of applying a partial set twice.
 Exit 1 means the check itself failed. Repeat after the migrations:
-require `installed` (exit 0) before relying on the practice writes.
+require `installed` and `matchers: true` (exit 0) before relying on the practice writes.
 The catalog checks cover the new tables, key columns, enabled triggers,
-role grants and RPC signatures; they do not prove function bodies or the
-deployed UI match this checkout. Compare deployed revisions separately.
+role grants and RPC signatures. The two existing bank functions replaced
+by the release are checked by body hash, signature, search path and permissions.
+These checks do not prove other routine bodies or the deployed UI match
+this checkout. Compare deployed revisions separately.
 
 From the reviewed release checkout on an authorized read-only host use
 `node --import tsx scripts/finance-recovery/rehearse.ts` before the first
 rollout only. It reads a scoped snapshot and runs only the explicit project
-migration list in memory. It checks the same release inventory, confirms
+migration list in memory. It rolls the transaction back and checks that
+the previous controls and two bank routines are intact, then commits the
+same transaction only to that disposable copy. It verifies the new release inventory, confirms
 a temporarily disabled feed guard is detected inside a rollback, attempts a
 protected edit in a transaction that always rolls back, checks role,
 actor, stale preview, approval, replay and rewrite denials and posts then

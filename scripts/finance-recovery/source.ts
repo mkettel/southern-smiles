@@ -1,6 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import {
+  projectMigrations,
+  migrationSql,
+  migrationHistory,
+  validateHistory,
+  type MigrationHistory,
+} from "./migrations";
 
 export const practice = "4410400a-84eb-4984-a7f9-68661bdb5213";
 export const project = "tvlwsanjmlcbxeoazzmi";
@@ -132,8 +139,29 @@ export function tableList(names: string[]) {
   return [...roots, ...core, ...releaseTables.filter((n) => names.includes(n))];
 }
 
+const inBooks = `exists(select 1 from public.financial_accounts a where a.practice_id='${practice}' and a.id=t.account_id and a.included_in_bookkeeping)`;
+// Prior posted journals can refer to a bank which has since been deselected.
+// Preserve the FK and only source items needed by the practice, not the
+// excluded account's live balance, name, mask or unrelated activity.
+const safeAccount = `case when t.included_in_bookkeeping then to_jsonb(t) else
+   (select jsonb_object_agg(k,case
+     when k in ('id','practice_id','connection_id','account_type','currency_code','created_at','updated_at','included_in_bookkeeping') then v
+     when k in ('is_active','included_in_total') then 'false'::jsonb
+     when k='name' then to_jsonb('Excluded account'::text)
+     when k='provider_account_id' then to_jsonb('excluded:'||t.id::text)
+     else 'null'::jsonb end)
+   from jsonb_each(to_jsonb(t)) x(k,v)) end`;
 function scope(name: string) {
   switch (name) {
+    case "financial_balance_snapshots":
+      return `t.practice_id='${practice}' and ${inBooks}`;
+    case "financial_transactions":
+      return `t.practice_id='${practice}' and (${inBooks} or t.id in (
+        select l.financial_transaction_id from public.accounting_transaction_links l where l.practice_id='${practice}'
+        union all select e.source_transaction_id from public.accounting_journal_entries e where e.practice_id='${practice}'
+        union all select p.financial_transaction_id from public.financial_loan_payments p where p.practice_id='${practice}'
+        union all select f.financial_transaction_id from public.financial_loan_auto_postings f
+          join public.financial_loan_schedule_entries s on s.id=f.schedule_entry_id where s.practice_id='${practice}'))`;
     case "practices":
       return `t.id='${practice}'`;
     case "financial_loan_auto_postings":
@@ -142,14 +170,26 @@ function scope(name: string) {
     case "owner_bank_snapshots":
       return `jsonb_array_length(t.account_balances)>0 and not exists(
         select 1 from jsonb_array_elements(t.account_balances) a where not exists(
-          select 1 from public.financial_accounts f where f.practice_id='${practice}' and f.id::text=a->>'account_id'))`;
+          select 1 from public.financial_accounts f where f.practice_id='${practice}' and f.included_in_bookkeeping and f.id::text=a->>'account_id'))`;
     default:
       return `t.practice_id='${practice}'`;
   }
 }
 
-export function payloadSql(name: string) {
+function sortKeys(name: string) {
   if (![...roots, ...core, ...releaseTables].includes(name)) throw Error("Unexpected table");
+  return (primary[name] ?? "id")
+    .split(",")
+    .map((c) => "t." + c)
+    .join(",");
+}
+// Only for the isolated database containing exactly the rows in the archive.
+export function readbackSql(name: string) {
+  const order = sortKeys(name);
+  return `select coalesce(jsonb_agg(to_jsonb(t) order by ${order}),'[]'::jsonb)::text as body from public.${name} t`;
+}
+export function payloadSql(name: string) {
+  const order = sortKeys(name);
   const fields =
     name === "profiles"
       ? "jsonb_build_object('id',t.id,'practice_id',t.practice_id)"
@@ -157,11 +197,9 @@ export function payloadSql(name: string) {
         ? "jsonb_build_object('id',t.id)"
         : name === "financial_connections"
           ? safeConnection
-          : "to_jsonb(t)";
-  const order = (primary[name] ?? "id")
-    .split(",")
-    .map((c) => "t." + c)
-    .join(",");
+          : name === "financial_accounts"
+            ? safeAccount
+            : "to_jsonb(t)";
   return `select '${name}' as name, count(*)::int as n,
     convert_to(coalesce(jsonb_agg(${fields} order by ${order}),'[]'::jsonb)::text,'UTF8') as payload
     from public.${name} t where ${scope(name)}`;
@@ -237,6 +275,7 @@ const connectionSchema = z.array(
     .strict(),
 );
 export type Source = {
+  migrations?: MigrationHistory;
   connectionStates?: z.output<typeof connectionSchema>;
   captured: string;
   snapshot: string;
@@ -271,6 +310,7 @@ export const dbRead: Reader = (sql) => {
 };
 
 export function verifySource(s: Source) {
+  if (s.migrations !== undefined) validateHistory(s.migrations);
   const schema = catalogSchema.parse(s.catalog);
   const tables = tableList(schema.map((t) => t.name));
   if (
@@ -334,17 +374,21 @@ export function verifySource(s: Source) {
   }
 }
 
-export function anchorSql(names: string[]) {
+export function anchorSql(names: string[], files?: MigrationHistory["project"]) {
   // A single MVCC snapshot fixes every table hash and count, plus the catalog.
   // Large results travel in smaller requests but must match that exact instant.
   return `with parts as (${names.map(payloadSql).join(" union all ")})
-    select meta.*, (select n from parts where name='owner_bank_snapshots') =
+    select meta.*, ${files ? "(" + migrationSql(files) + ") as migration_history," : ""}
+      not exists(select 1 from public.financial_transactions t where t.practice_id='${practice}'
+        and not exists(select 1 from public.financial_accounts a where a.practice_id=t.practice_id and a.id=t.account_id)) as assigned_bank_items,
+      (select n from parts where name='owner_bank_snapshots') =
       (select count(*) from public.owner_bank_snapshots) as owner_snapshots_scoped,
       (select json_agg(json_build_object('name',name,'n',n,'bytes',octet_length(payload),
       'hash',encode(sha256(payload),'hex')) order by name)::text from parts) as manifest
       from (${catalogQuery(names)}) meta`;
 }
 export function parseAnchor(names: string[], anchor: Record<string, unknown>) {
+  if (anchor.assigned_bank_items !== true) throw Error("Unassigned bank activity");
   if (anchor.owner_snapshots_scoped !== true) throw Error("Unassigned owner bank snapshots");
   if (tableList(JSON.parse(String(anchor.names))).join(",") !== names.join(","))
     throw Error("Concurrent migration");
@@ -366,7 +410,9 @@ export function parseAnchor(names: string[], anchor: Record<string, unknown>) {
 
 export function capture(read: Reader = dbRead): Source {
   const names = tableList(JSON.parse(String(read(inventory)[0]?.names)));
-  const [anchor] = read(anchorSql(names));
+  const projectFiles = projectMigrations();
+  const [anchor] = read(anchorSql(names, projectFiles));
+  const migrations = migrationHistory(projectFiles, JSON.parse(String(anchor.migration_history)));
   const meta = parseAnchor(names, anchor);
   const { manifest } = meta;
   const data: Record<string, string> = {};
@@ -400,7 +446,7 @@ export function capture(read: Reader = dbRead): Source {
   }
   flush();
   for (const [name, parts] of chunks) data[name] = Buffer.concat(parts).toString("utf8");
-  const snapshot: Source = { ...meta, data };
+  const snapshot: Source = { ...meta, data, migrations };
   verifySource(snapshot);
   return snapshot;
 }

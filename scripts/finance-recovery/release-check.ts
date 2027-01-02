@@ -169,17 +169,42 @@ export function releaseStatus(input: unknown) {
         : "installed";
   return { status, checks: count, missing, invalid };
 }
+// The two overrides depend on exact existing implementations. The migration
+// registry alone cannot establish their bodies or inherited grants.
+export function matcherCheckSql(phase: "prior" | "upgraded") {
+  const [auto, pair] =
+    phase === "prior"
+      ? [
+          "44f9af84a4fe15c4dcad065c50f7cc75a74ce097f7744cf0c4f01ee7c7875c26",
+          "c7a3bd73fd13f42a15a989a0d9a1982d88d8c5a1ec67626450ea49e71e30e4ef",
+        ]
+      : [
+          "5011885a7582a3ba311897d901a26cec19ff14a92f6ef1113f36480a8c191cab",
+          "2262f6e6ffb78e1fff715c1ec09faf4fdb7e22787fd701004a68e455a4792996",
+        ];
+  return `select count(*)=2 and count(distinct name)=2 and count(*) filter(where
+  definer is false and language='plpgsql' and config='{search_path=public}'
+  and parameters='p_practice_id uuid' and returns='integer' and not anon and not browser and service
+  and checksum=case name when 'auto_post_named_card_payments' then '${auto}' else '${pair}' end)=2 as matches
+ from (select p.proname as name, encode(sha256(convert_to(p.prosrc,'UTF8')),'hex') as checksum, p.prosecdef as definer, (select lanname from pg_language where oid=p.prolang) as language,
+p.proconfig::text as config, pg_get_function_identity_arguments(p.oid) as parameters,
+pg_get_function_result(p.oid) as returns, has_function_privilege('anon',p.oid,'execute') as anon,has_function_privilege('authenticated',p.oid,'execute') as browser,has_function_privilege('service_role',p.oid,'execute') as service from pg_proc p where p.pronamespace='public'::regnamespace and p.proname in ('post_named_card_pairs','auto_post_named_card_payments') order by p.proname) m`;
+}
 if (process.argv[1]?.endsWith("/release-check.ts")) {
   try {
     const result = releaseStatus(dbRead(releaseCheckSql));
+    const phase = result.status === "not installed" ? "prior" : "upgraded";
+    const matchers = dbRead(matcherCheckSql(phase))[0]?.matches === true;
     console.log(
       JSON.stringify(
-        result.status === "not installed" ? { status: result.status, checks: result.checks } : result,
+        result.status === "not installed"
+          ? { status: result.status, checks: result.checks, matchers }
+          : { ...result, matchers },
         null,
         2,
       ),
     );
-    process.exitCode = result.status === "installed" ? 0 : 2;
+    process.exitCode = result.status === "installed" && matchers ? 0 : 2;
   } catch {
     console.error("Cannot verify release inventory. Do not rely on these controls.");
     process.exitCode = 1;

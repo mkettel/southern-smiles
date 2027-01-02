@@ -354,6 +354,9 @@ async function autoApproveImportedTransactions({
       p_review_note: "Auto-approved by enabled matching rule",
       p_reviewed_by: null,
     });
+    // A late arrival in a protected month stays in review. Do not roll
+    // back an unrelated feed cursor or bypass other posting errors.
+    if (error?.code === "P7001") continue;
     if (error) throw new Error(error.message);
   }
 }
@@ -467,7 +470,7 @@ export async function syncFinancialTransactions({
         p_transaction_id: transaction.id,
       });
       // Deploying the app before its migration must not stop bank imports.
-      if (error?.code === "PGRST202") continue;
+      if (error?.code === "PGRST202" || error?.code === "P7001") continue;
       if (error) throw new Error(error.message);
     }
 

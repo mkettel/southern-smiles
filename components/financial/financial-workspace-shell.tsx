@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { DatabaseBackup, Plus } from "lucide-react";
+import { DatabaseBackup, Plus, ListChecks } from "lucide-react";
 import { financeAdmin, readRecovery } from "@/lib/finance-admin";
 import { getWorkspaceAccess } from "@/actions/workspace-access";
 import { cn } from "@/lib/utils";
@@ -52,7 +52,7 @@ export async function FinancialWorkspaceShell({
   active,
   children,
 }: {
-  active: FinancialWorkspaceTab | "recovery";
+  active: FinancialWorkspaceTab | "recovery" | "integrity";
   children: React.ReactNode;
 }) {
   const access = await getWorkspaceAccess();
@@ -71,11 +71,17 @@ export async function FinancialWorkspaceShell({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="px-1 text-2xl font-semibold">{isHousehold ? "Finances" : "Financial"}</h1>
           {admin && (
+            <nav aria-label="Accounting controls" className="flex flex-wrap items-center gap-4 text-sm">
+            <Link href="/admin/financial/integrity" aria-current={active === "integrity" ? "page" : undefined}
+              className="flex items-center gap-1.5 font-medium hover:underline">
+              <ListChecks className="size-4" aria-hidden /> Ledger checks
+            </Link>
             <Link href="/admin/financial/recovery" aria-current={active === "recovery" ? "page" : undefined}
               className="flex items-center gap-1.5 px-1 text-sm font-medium hover:underline">
               <DatabaseBackup className="size-4" aria-hidden /> Recovery
               {(!recovery || recovery.alerts.length > 0) && <span className="text-amber-800 dark:text-amber-300" role="status">Review</span>}
             </Link>
+            </nav>
           )}
           {isHousehold && <Link href="/admin/financial/cash" className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm font-medium hover:bg-accent"><Plus className="h-4 w-4" aria-hidden />Add expense</Link>}
         </div>

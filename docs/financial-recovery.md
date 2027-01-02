@@ -1,0 +1,108 @@
+# Southern Smiles financial recovery
+
+This is a practice-scoped **logical** archive, not a backup of Auth, every
+tenant, or the Supabase control plane. A drill is not a retained backup.
+Keep the scheduled job off until the owner controls a recovery key and an
+independent second custodian/location is agreed. Never put keys, reports,
+receipts, database dumps or live invoice fixtures in Git.
+
+## Contents and boundaries
+
+- The runner uses Supabase CLI v3's `db query --read-only` against the pinned
+  Board project. The first SQL snapshot fixes the table inventory, typed
+  schema, primary and foreign keys, indexes, checks, policies, grants,
+  trigger definitions, related public routines, row counts and SHA-256
+  digests. Paged payloads must match those digests. A sync race means
+  **retry**, not "mostly backed up". Review new tables and columns before
+  rollout. Only the Southern Smiles practice is selected. The two shared
+  tables without practice IDs are scoped by their linked accounts/schedules.
+- Captures the ledgers including voids, source versions, links, approvals,
+  vendor and automatic rules, accounts, bank readings, loans, bills, overhead,
+  invoice events and purchasing workspace. Identity parents are ID-only stubs;
+  access tokens and cursors are deliberately excluded and financial connections
+  marked for reconnection. Use the separate identity recovery process for
+  real users. This does not synthesize an audit history that was never kept.
+- Invoice metadata alone is **partial**. The optional receiving credential
+  fetches original attachments via the existing provider. Hash, length and
+  basic PDF checks do not certify document content. Resolve missing evidence
+  using the original mail or an earlier verified copy; never discard an older
+  complete backup. Lender statements, ADP exports and historical source files
+  outside the Board require a separate secure record archive.
+- PostgreSQL in memory (PGlite) loads typed rows, re-creates PKs, uniques and
+  foreign keys, checks every table hash, posted journal balance, baseline,
+  signoffs, loan history, annual trial balances, P&L and balance sheet results.
+  It never executes captured routines, triggers, defaults, RLS, grants or
+  check expressions. Use reviewed source migrations in a clean staging project
+  for a full application recovery, not a raw replay of stored SQL.
+
+## Private runner
+
+Use a trusted, pinned checkout with locked dev dependencies, Node 22.17+
+or 24+, and an authenticated Supabase CLI v3 with read-only database
+access. Test as the OS user running the job. Supply these using a local
+secret manager or a private env file (0600) outside the repo:
+
+- FINANCE_RECOVERY_DIR: absolute private local path (0700, not a symlink,
+  outside the checkout and outside shared or automatically synced folders).
+- SUPABASE_CLI: absolute executable path. Never print or export its token.
+- RESEND_API_KEY: optional receiving access for invoice downloads.
+- FINANCE_PUBLIC_KEY_FILE: absolute path to the **public** RSA SPKI PEM
+  corresponding to the owner's offline PKCS8 key (3072+ bits recommended).
+  FINANCE_PUBLIC_KEY_SHA256: pin the independently verified SHA-256 hex
+  digest of the exact public PEM bytes. A password is not an RSA key.
+- FINANCE_PUBLISH_RECEIPT defaults off. Enable with `yes` only after the
+  recovery events migration and owner approval on a trusted host with the
+  Board's existing server credentials. Only then is SUPABASE_SERVICE_ROLE_KEY
+  needed for the aggregate status insert. No client credentials or public
+  endpoints can post receipts. Offline tests need no write permission.
+
+Run from the checkout with the config supplied by the operator:
+
+```sh
+node --env-file="$CONFIG" --import tsx scripts/finance-recovery/run.ts drill
+node --env-file="$CONFIG" --import tsx scripts/finance-recovery/run.ts backup
+```
+
+Drill generates a throwaway key in memory, round trips the encrypted file
+and leaves only the receipt. Backup keeps a new UUID.jwe file (RSA-OAEP-256,
+A256GCM, gzipped JSON) and UUID.json receipt. Backup checks ciphertext on
+disk and a restore of the source data, **not** possession of the private key.
+Retain trusted checksums separately. No automatic deletion. Do not treat
+a receipt stored beside its archive as proof of provenance.
+
+Exit 0 = checked; 1 = failed; 2 = partial. Investigate failure stage in
+the receipt. Check local disk, access, CLI identity and network before
+retrying. Do not substitute another practice if access fails. The admin
+status under Financial > Recovery flags failures, missing documents, captures
+over 24 hours old and recovery tests over 90 days old. Unpublished receipts
+do not appear there. Alerts are in-app, not external messages.
+
+## Activation and drills
+
+1. Initially run a temporary drill. Inspect the receipt, status and inventory.
+2. After key confirmation create a retained backup, then restore **that file**
+   on a disconnected test machine with no production credentials. Use a secret
+   manager to pipe the PKCS8 PEM to stdin (never an argument, log or chat):
+   `FINANCE_EXPECTED_SHA256="$TRUSTED_DIGEST" node --import tsx scripts/finance-recovery/run.ts restore "$ARCHIVE"`.
+   Set FINANCE_RECOVERY_DIR separately for the receipt. Keep the private
+   key off the backup host. Validate the second copy independently.
+3. After a successful retained-key test, configure the example launchd plist
+   under scripts/finance-recovery on an always-available Mac. Substitute
+   absolute checkout, node, config and private directory paths, XML-escaped.
+   Validate with plutil and load as the designated user. Calendar interval
+   is 02:15 machine-local (use Phoenix); sleep, logout, revoked permissions
+   or loss of connectivity can delay or prevent runs. Confirm the next two
+   automatic receipts and a simulated failed run in staging. Create additional
+   backups before close or schema changes. Target 24h maximum exposure.
+4. Repeat the offline restore at least quarterly and after key rotation.
+   Never retire a key while any retained file requires it.
+5. Incident: isolate affected writers, retain evidence, select last known
+   good copy and compare the separate digest before decryption. Do not point
+   the runner at production for a restore. It always destroys its isolated
+   in-memory database on exit. For actual recovery, rebuild an isolated
+   deployment from reviewed schema with all external effects disabled, map
+   verified parent IDs, load validated backup data in FK order, restore files
+   and review grants/policies and triggers. Reconcile account activity and
+   statement fingerprints, document any post-snapshot deltas, verify access
+   boundaries, and obtain owner approval before any switch or bank reconnection.
+   Target four hours; the memory drill alone does not prove production RTO.

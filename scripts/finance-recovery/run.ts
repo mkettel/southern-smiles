@@ -3,7 +3,7 @@ import path from "node:path";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { recoveryEvent, type RecoveryEvent } from "../../lib/finance-recovery";
 import { publishReceipt, recoveryKeyId } from "./receipts";
-import { capture, sha } from "./source";
+import { capture, requireReleaseScope, sha } from "./source";
 import { invoiceReader, openArchive, prepare, seal, type Archive } from "./archive";
 import { restore } from "./restore";
 import { collectWorkpapers } from "./workpapers";
@@ -14,6 +14,7 @@ process.umask(0o077);
 const started = Date.now();
 const id = randomUUID();
 const [mode, input] = process.argv.slice(2);
+const beforeUpgrade = mode === "backup" && input === "--before-upgrade";
 const directory = path.resolve(process.env.FINANCE_RECOVERY_DIR ?? "");
 let step: RecoveryEvent["step"] = "config";
 let result: Awaited<ReturnType<typeof restore>> | undefined;
@@ -45,6 +46,8 @@ function store(filename: string, content: string) {
 async function run() {
   privateDirectory();
   if (!["backup", "drill", "restore"].includes(mode)) throw Error("Select backup, drill or restore");
+  if (process.argv.length > 4 || (mode !== "restore" && input && !beforeUpgrade))
+    throw Error("Unexpected recovery options");
   if (mode === "restore") {
     if (process.stdin.isTTY) throw Error("Use a private pipe for the offline key");
     if (!input || !/^[a-f0-9]{64}$/.test(process.env.FINANCE_EXPECTED_SHA256 ?? ""))
@@ -80,6 +83,7 @@ async function run() {
     keyId = recoveryKeyId(publicKey);
     step = "capture";
     const source = capture();
+    if (mode === "backup") requireReleaseScope(source.catalog, beforeUpgrade);
     step = "documents";
     const get = process.env.RESEND_API_KEY ? invoiceReader(process.env.RESEND_API_KEY) : undefined;
     archive = await prepare(source, get);
@@ -135,7 +139,7 @@ async function record() {
   if (event.outcome !== "verified") process.exitCode = event.outcome === "partial" ? 2 : 1;
   // Restores and drills are offline. Their process never posts even if the
   // operator reused an online configuration by mistake.
-  if (mode === "backup" && process.env.FINANCE_PUBLISH_RECEIPT === "yes")
+  if (mode === "backup" && !beforeUpgrade && process.env.FINANCE_PUBLISH_RECEIPT === "yes")
     await publishReceipt({ id, ...event });
 }
 

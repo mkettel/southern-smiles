@@ -5,6 +5,8 @@ import { recoveryKeyId } from "../scripts/finance-recovery/receipts";
 import { verifiedReceipt } from "../scripts/finance-recovery/publish-restore";
 import {
   core,
+  requireReleaseScope,
+  parseAnchor,
   practice,
   sha,
   tableList,
@@ -150,6 +152,72 @@ test("temporary drills cannot satisfy backup and retained-key requirements", () 
       now,
     ).alerts[0],
     /failed/,
+  );
+});
+
+test("nightly capture requires the whole release; older archives remain restorable", () => {
+  const original = fixture();
+  verifySource(original);
+  requireReleaseScope(original.catalog, true);
+  assert.throws(() => requireReleaseScope(original.catalog), /inventory/);
+  const mixed = fixture({ accounting_invoice_files: [] });
+  for (const before of [false, true])
+    assert.throws(() => requireReleaseScope(mixed.catalog, before), /inventory/);
+  const next = [
+    "financial_recovery_events",
+    "accounting_adjustments",
+    "accounting_adjustment_events",
+    "accounting_adjustment_files",
+    "accounting_change_history",
+    "accounting_payroll_runs",
+    "accounting_lender_reviews",
+    "accounting_close_resolutions",
+    "accounting_fixed_assets",
+    "accounting_invoice_files",
+  ];
+  const upgraded = [...original.catalog, ...next.map((name) => ({ ...original.catalog[0], name }))];
+  assert.throws(() => requireReleaseScope(upgraded), /receipt schema/);
+  upgraded[core.length].columns = ["key_sha256", "report_sha256"].map((name) => ({
+    ...original.catalog[0].columns[0],
+    name,
+  }));
+  requireReleaseScope(upgraded);
+  assert.throws(() => requireReleaseScope(upgraded, true), /inventory/);
+  for (const missing of next)
+    assert.throws(() => requireReleaseScope(upgraded.filter((t) => t.name !== missing)), /inventory/);
+  const oldRestore = { ...ok, kind: "restore" as const };
+  const backup = {
+    ...ok,
+    table_count: 40,
+    finished_at: "2027-01-01T13:00:30Z",
+    archive_sha256: "2".repeat(64),
+  };
+  assert(!recoveryHealth([backup, ok, oldRestore], now).test);
+});
+
+test("reject unscoped owner readings and new connection fields before retrieving rows", () => {
+  const original = fixture();
+  const anchor = {
+    names: JSON.stringify(core),
+    manifest: JSON.stringify(original.manifest),
+    captured: original.captured,
+    catalog: JSON.stringify(original.catalog),
+    snapshot: original.snapshot,
+    routines: original.routines,
+    connection_states: "[]",
+    version: original.version,
+    owner_snapshots_scoped: true,
+  };
+  parseAnchor(tableList(core), anchor);
+  assert.throws(
+    () => parseAnchor(tableList(core), { ...anchor, owner_snapshots_scoped: false }),
+    /Unassigned/,
+  );
+  const table = original.catalog.find((t) => t.name === "financial_connections")!;
+  table.columns.push({ ...table.columns[0], name: "unexpected_secret" });
+  assert.throws(
+    () => parseAnchor(tableList(core), { ...anchor, catalog: JSON.stringify(original.catalog) }),
+    /connection fields/,
   );
 });
 test("a retained test has to match an actual recorded archive for the active public key", () => {

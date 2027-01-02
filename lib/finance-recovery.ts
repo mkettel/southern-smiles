@@ -43,6 +43,7 @@ export function recoveryHealth(events: RecoveryEvent[], now = Date.now()) {
           e.kind === "restore" &&
           e.outcome === "verified" &&
           e.key_sha256 === backup.key_sha256 &&
+          e.table_count === backup.table_count &&
           !!e.report_sha256 &&
           !!e.archive_sha256 &&
           history.some(
@@ -76,7 +77,7 @@ export function recoveryHealth(events: RecoveryEvent[], now = Date.now()) {
   }
   if (latestRestore && latestRestore.outcome !== "verified")
     alerts.push("The last permanent recovery test was incomplete.");
-  if (!test) alerts.push("No matching restore and backup for the current key.");
+  if (!test) alerts.push("No matching restore for this key and table count.");
   else if (now - Date.parse(test.finished_at) > 90 * day) alerts.push("Quarterly restore test due.");
   return { history, backup, test, alerts };
 }

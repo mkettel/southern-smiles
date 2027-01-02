@@ -13,6 +13,15 @@ import { prepare, seal, openArchive, verifyArchive } from "../scripts/finance-re
 import { recoveryHealth, type RecoveryEvent } from "./finance-recovery";
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync } from "node:fs";
+import {
+  invoiceRefs,
+  missingOriginals,
+  original,
+  readOriginal,
+  preserveOriginals,
+  validateFile,
+} from "./finance-originals";
+import { migration, uid, owner } from "./testing/practice-db";
 
 const pdf = Buffer.from("%PDF-1.7\nexample\n%%EOF");
 const invoice = {
@@ -28,7 +37,8 @@ function fixture(change: Record<string, unknown[]> = {}): Source {
     supply_invoice_events: [invoice],
     ...change,
   };
-  const data = Object.fromEntries(tableList(core).map((name) => [name, JSON.stringify(rows[name] ?? [])]));
+  const tables = [...core, ...(rows.accounting_invoice_files ? ["accounting_invoice_files"] : [])];
+  const data = Object.fromEntries(tableList(tables).map((name) => [name, JSON.stringify(rows[name] ?? [])]));
   return {
     data,
     manifest: Object.entries(data).map(([name, file]) => ({
@@ -40,7 +50,7 @@ function fixture(change: Record<string, unknown[]> = {}): Source {
     captured: "2027-01-01T13:00:00Z",
     snapshot: "test",
     version: "17",
-    catalog: core.map((name) => ({
+    catalog: tables.map((name) => ({
       name,
       columns: [{ name: "id", type: "uuid", required: true, default: null }],
       constraints: [],
@@ -155,6 +165,122 @@ test("status table only permits aggregate append and read by service role", asyn
       { rolname: "authenticated", r: false, w: false, d: false },
       { rolname: "service_role", r: true, w: true, d: false },
     ]);
+  } finally {
+    await db.close();
+  }
+});
+
+test("stored files travel once; corrupted or unreferenced originals cannot pass backup", async () => {
+  const [ref] = invoiceRefs([invoice]);
+  const file = original(ref, pdf);
+  assert.deepEqual(readOriginal(ref, file), pdf);
+  const source = fixture({ accounting_invoice_files: [file] });
+  let calls = 0;
+  const complete = await prepare(source, async () => {
+    calls++;
+    return pdf;
+  });
+  assert.equal(calls, 0);
+  assert.deepEqual(complete.documents, []);
+  assert.deepEqual(complete.missing, []);
+  verifyArchive(complete);
+  const pair = keys();
+  assert.deepEqual(await openArchive(await seal(complete, pair.publicKey), pair.privateKey), complete);
+  assert.throws(() => verifyArchive({ ...complete, missing: [ref.key] }), /inventory/);
+  await assert.rejects(
+    prepare(fixture({ accounting_invoice_files: [{ ...file, sha256: "0".repeat(64) }] })),
+    /original/,
+  );
+  assert.throws(() => missingOriginals([ref], [file, file]), /reference/);
+  assert.throws(() => missingOriginals([ref], [{ ...file, event_id: uid(5) }]), /reference/);
+  assert.throws(() => invoiceRefs([{ ...invoice, practice_id: uid(5) }]));
+  assert.throws(() => invoiceRefs([{ ...invoice, attachment_count: 0 }]), /metadata/);
+});
+
+test("partial preservation retries only failed files and validates PDF and PNG envelopes", async () => {
+  const bytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const refs = invoiceRefs([
+    {
+      ...invoice,
+      attachment_count: 2,
+      attachments: [
+        ...invoice.attachments,
+        { id: "img", filename: "logo.png", content_type: "image/png", size: bytes.length },
+      ],
+    },
+  ]);
+  const files: unknown[] = [];
+  const result = await preserveOriginals(
+    refs,
+    async (ref) => (ref.id === "img" ? bytes : Buffer.alloc(pdf.length)),
+    async (file) => {
+      files.push(file);
+    },
+  );
+  assert.deepEqual(result, { saved: 1, missing: 1 });
+  const pending = missingOriginals(refs, files, true);
+  assert.deepEqual(pending, [refs[0]]);
+  await preserveOriginals(
+    pending,
+    async () => pdf,
+    async (file) => {
+      files.push(file);
+    },
+  );
+  assert.deepEqual(missingOriginals(refs, files, true), []);
+  assert.throws(() => validateFile(refs[1], Buffer.alloc(bytes.length)), /PNG/);
+  assert.throws(() => validateFile(refs[1], bytes.subarray(0, 5)), /length/);
+});
+
+test("database scopes invoice evidence, protects originals and allows review updates", async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      create role anon;create role authenticated;create role service_role bypassrls;
+      create schema finance_private;
+      create table practices(id uuid primary key);
+      create table profiles(id uuid primary key,practice_id uuid,role text,is_active boolean);
+      create function get_practice_id() returns uuid language sql as $$select '${practice}'::uuid$$;
+      create function is_admin() returns boolean language sql as $$select true$$;
+      insert into practices values ('${practice}'),('${uid(7)}');
+      insert into profiles values ('${owner}','${practice}','admin',true),('${uid(3)}','${uid(7)}','admin',true);
+      grant select on profiles to service_role;
+      ${migration("047_add_supply_invoice_inbox")}
+      ${migration("20270102073740_practice_invoice_files")}
+      insert into supply_invoice_events(id,practice_id,resend_email_id,source_message_id,vendor_key,vendor_name,from_address,received_at,attachment_count,attachments) values
+       ('${invoice.id}','${practice}','m','s','test','test','a@b',now(),1,'${JSON.stringify(invoice.attachments)}'),
+       ('${uid(8)}','${uid(7)}','o','t','test','test','a@b',now(),1,'${JSON.stringify(invoice.attachments)}');
+      set role service_role;
+    `);
+    const file = original(invoiceRefs([invoice])[0], pdf);
+    const insert = (changes: Record<string, unknown> = {}) =>
+      db.query(
+        "insert into accounting_invoice_files (practice_id,event_id,attachment_id,byte_length,content_base64,sha256,captured_by) values ($1,$2,$3,$4,$5,$6,$7) returning sha256",
+        Object.values({
+          practice_id: practice,
+          event_id: invoice.id,
+          attachment_id: "doc",
+          byte_length: pdf.length,
+          content_base64: file.content_base64,
+          sha256: file.sha256,
+          captured_by: owner,
+          ...changes,
+        }),
+      );
+    await assert.rejects(insert({ event_id: uid(8) }), /metadata/);
+    await assert.rejects(insert({ captured_by: uid(3) }), /practice admin/);
+    await assert.rejects(insert({ sha256: "0".repeat(64) }), /check constraint/);
+    await assert.rejects(insert({ byte_length: 1 }), /metadata/);
+    assert.deepEqual((await insert()).rows, [{ sha256: file.sha256 }]);
+    await assert.rejects(insert(), /unique/);
+    await assert.rejects(db.exec("delete from accounting_invoice_files"), /permission/);
+    await db.exec("set role authenticated");
+    await assert.rejects(db.exec("select * from accounting_invoice_files"), /permission/);
+    await assert.rejects(db.exec("update supply_invoice_events set attachments='[]'"), /immutable/);
+    await db.exec("update supply_invoice_events set status='reconciled'");
   } finally {
     await db.close();
   }

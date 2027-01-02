@@ -107,6 +107,7 @@ async function record() {
     row_count: result?.rows ?? 0,
     documents:
       (archive?.documents.length ?? 0) +
+      (archive?.source.manifest.find((t) => t.name === "accounting_invoice_files")?.n ?? 0) +
       (archive?.source.manifest.find((t) => t.name === "accounting_adjustment_files")?.n ?? 0),
     missing_documents: archive?.missing.length ?? 0,
     elapsed_ms: Date.now() - started,

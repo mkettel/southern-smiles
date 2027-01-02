@@ -58,6 +58,7 @@ const optional = [
   "accounting_lender_reviews",
   "accounting_close_resolutions",
   "accounting_fixed_assets",
+  "accounting_invoice_files",
 ];
 const roots = ["practices", "profiles"];
 const inventory = `select coalesce(json_agg(tablename order by tablename),'[]')::text as names
@@ -154,6 +155,7 @@ function catalogQuery(names: string[]) {
       'grants',p.proacl::text[]) order by p.oid),'[]')::text from pg_proc p
       where p.pronamespace in ('public'::regnamespace,to_regnamespace('finance_private')) and p.prokind in ('f','p')
       and (p.proname ~ '(finance_|period_is_protected|financial|accounting|bookkeeping|journal|loan|fundbox|owner_bank|supply|adjustment|payroll|balance|transfer|close_period|is_admin|get_practice_id|post_named_card_pairs)'
+       or p.pronamespace=to_regnamespace('finance_private')
        or p.oid in (select tgfoid from pg_trigger where tgrelid in
         (select oid from pg_class where relnamespace='public'::regnamespace and relname in (${list})) and not tgisinternal))) as routines,
     (${inventory}) as names,current_setting('server_version') as version,

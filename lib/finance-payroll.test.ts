@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { basicBooks, account, entry, line } from "./testing/close-books";
 import { migration, owner, uid, pid, practiceDb } from "./testing/practice-db";
 import { payrollCheck, payrollSchema } from "./finance-payroll";
+import { holdAdpFunding } from "./adp-close";
 
 function sample() {
   const input = basicBooks();
@@ -105,6 +106,36 @@ test("reconciles net checks, employer costs, service fees, insurance and deducti
   assert.equal(jan.totals.gross + jan.totals.employer, 0);
   assert.equal(payrollCheck(input, jan.period, [saved, receipt(jan)]).control.status, "verified");
 });
+test("combined ADP funding settles the opening and new payable without expensing prior taxes", () => {
+  const input = sample();
+  const debit = input.transactions.find((t) => t.id === uid(35))!;
+  Object.assign(debit, { name: "ACH", counterparty_name: "ADP Payroll Taxes", amount_cents: 600 });
+  input.ledger.lines.find((l) => l.id === uid(335))!.debit_cents = 600;
+  input.ledger.lines.find((l) => l.id === uid(435))!.credit_cents = 600;
+  input.ledger.entries.push(entry(40, "2027-01-08"));
+  input.ledger.lines.push(
+    line(41, 40, uid(21), 1200),
+    line(42, 40, uid(22), 100),
+    line(43, 40, uid(24), -300),
+    line(44, 40, uid(23), -1000),
+  );
+  const r = payrollCheck(input, "2027-01", []);
+  assert.deepEqual(r.errors, ["No independent payroll evidence"]);
+  assert.deepEqual(r.liabilities.taxes, { opening: 300, added: 300, released: 600, closing: 0 });
+  assert.equal(r.totals.employer, 100);
+  assert.equal(r.totals.withheld, 200);
+  assert.equal(r.totals.netDue, 1000);
+  assert.equal(payrollCheck(input, r.period, [receipt(r)]).control.status, "provisional");
+  input.ledger.lines.push(line(45, 235, uid(22), 100), line(46, 235, uid(21), -100));
+  const altered = payrollCheck(input, r.period, [receipt(r)]);
+  assert.equal(altered.control.status, "open");
+  assert.equal(altered.totals.taxesPaid, 0);
+  assert.equal(altered.proposal, null);
+  for (const name of ["ACH ADP TAX", "ADP EEPAY/GARNWC", "ADP payroll taxes"])
+    assert.ok(holdAdpFunding(name));
+  for (const name of ["ADP PAYROLL FEES", "ADP TAXI", "NOTADP TAX"])
+    assert.equal(holdAdpFunding(name), false);
+});
 test("no silent match on different source, stale funding, period duplicates, improper tax or missing check", () => {
   const input = sample();
   const r = payrollCheck(input, month, []);
@@ -170,8 +201,38 @@ test("payroll evidence is scoped and versioned, SQL rejects expensing carryover 
         uid(b),
         owner,
       ]);
-    await assert.rejects(post(7), /must settle/);
+    const refused = { code: "P7003" };
+    await assert.rejects(post(7), refused);
+    await assert.rejects(
+      db.exec(`
+        insert into accounting_journal_entries (id,practice_id,source_type,source_transaction_id,entry_date,description)
+        values ('${uid(90)}','${pid}','bank_transaction','${uid(85)}','2027-01-06','No link');
+        insert into accounting_journal_lines (practice_id,journal_entry_id,bookkeeping_account_id,financial_account_id,debit_cents,credit_cents)
+        values ('${pid}','${uid(90)}','${uid(7)}',null,300,0), ('${pid}','${uid(90)}',null,'${uid(10)}',0,300);
+      `),
+      refused,
+    );
+    await db.exec("update financial_transactions set name='ADP Payroll Taxes'");
+    await assert.rejects(post(7), refused);
+    await db.exec(
+      "alter table financial_transactions add column merchant_name text; update financial_transactions set name='Settlement',merchant_name='ADP TAX'",
+    );
+    await assert.rejects(post(7), refused);
     await post(24);
+    for (const sql of [
+      "delete from accounting_transaction_links",
+      "update accounting_journal_entries set source_transaction_id=null",
+      "update accounting_journal_entries set entry_date='2027-01-07'",
+      `update accounting_journal_lines set financial_account_id='${uid(11)}' where financial_account_id is not null`,
+      `update accounting_journal_lines set bookkeeping_account_id='${uid(7)}' where bookkeeping_account_id is not null`,
+      `insert into accounting_journal_lines (practice_id,journal_entry_id,bookkeeping_account_id,debit_cents,credit_cents)
+       select practice_id,id,'${uid(7)}'::uuid,1,0 from accounting_journal_entries
+       union all select practice_id,id,'${uid(6)}'::uuid,0,1 from accounting_journal_entries`,
+    ])
+      await assert.rejects(db.exec(sql), refused, sql);
+    assert.deepEqual((await db.query("select count(*)::int n from accounting_transaction_links")).rows, [
+      { n: 1 },
+    ]);
     assert.deepEqual((await db.query("select count(*)::int n from accounting_journal_entries")).rows, [
       { n: 1 },
     ]);

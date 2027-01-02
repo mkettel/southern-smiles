@@ -5,6 +5,7 @@ import {
   type Transaction,
 } from "plaid";
 import { calculateCondition } from "@/lib/conditions";
+import { holdAdpFunding } from "@/lib/adp-close";
 import { getCurrentWeekStart } from "@/lib/constants";
 import {
   calculateTotalCreditCardDebtCents,
@@ -317,7 +318,7 @@ async function autoApproveImportedTransactions({
   const eligibleTransactions = (transactions ?? []).filter((transaction) =>
     transaction.account_id &&
     // A direct deposit, insurance or tax debit may fund a prior period.
-    !(practiceId === OWNER_BANK_PRACTICE && /\bADP\s+(TAX|EEPAY)\b/i.test(
+    !(practiceId === OWNER_BANK_PRACTICE && holdAdpFunding(
       [transaction.name,transaction.original_description,transaction.merchant_name,transaction.counterparty_name].join(" "),
     )) &&
     isAutoApprovalEligibleTransaction(transaction as Pick<

@@ -48,12 +48,13 @@ const gates = [
   trigger("financial_close_versions", "verified_signature", "finance_guard_signature", before | insert),
   trigger("accounting_journal_lines", "tax_funding_line", "finance_tax_funding_guard", all, true),
   trigger(
-    "accounting_transaction_links",
-    "tax_funding_link",
+    "accounting_journal_entries",
+    "tax_funding_entry",
     "finance_tax_funding_guard",
     insert | update,
     true,
   ),
+  trigger("accounting_transaction_links", "tax_funding_link", "finance_tax_funding_guard", all, true),
   trigger("financial_loan_payments", "check_amended_schedule", "finance_amended_schedule", before | insert),
   trigger(
     "accounting_invoice_files",

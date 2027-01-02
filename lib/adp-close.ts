@@ -1,12 +1,15 @@
 type Debit = { name: string; transaction_date: string; amount_cents: number; pending: boolean | null };
 
+export const isAdpTaxFunding = (text: string) => /\bADP\s+(?:PAYROLL\s+)?TAX(?:ES)?\b/i.test(text);
+export const holdAdpFunding = (text: string) => isAdpTaxFunding(text) || /\bADP\s+EEPAY\b/i.test(text);
+
 export function payrollRows(rows: Debit[], period: string) {
   return rows.filter(r => r.transaction_date.startsWith(period + "-") && /\bADP\b/i.test(r.name))
     .map(r => ({
       date: r.transaction_date, cents: r.amount_cents,
       kind: r.pending || r.amount_cents <= 0 || /revers|return|refund/i.test(r.name) ? "Review"
         : /\bADP PAYROLL FEES\b/i.test(r.name) ? "Service fees"
-        : /\bADP TAX\b/i.test(r.name) ? "Taxes"
+        : isAdpTaxFunding(r.name) ? "Taxes"
         : /\bADP EEPAY\/GARNWC\b/i.test(r.name) ? "Payroll or insurance" : "Review",
     }));
 }

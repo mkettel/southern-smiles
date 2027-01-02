@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { buildAccountantPackage } from "./accountant-package";
+import { isAdpTaxFunding } from "./adp-close";
 import { boundaries } from "./monthly-close";
 import { OWNER_BANK_PRACTICE } from "./owner-bank-stats";
 import { fingerprint, validateScope, type FinanceInput } from "./finance-integrity";
@@ -139,7 +140,7 @@ export function payrollCheck(input: FinanceInput, period: string, history: Payro
       !input.accounts.some((a) => a.included_in_bookkeeping && a.id === t.account_id)
     )
       continue;
-    const desc = [t.name, t.original_description].join(" ");
+    const desc = [t.name, t.original_description, t.merchant_name, t.counterparty_name].join(" ");
     const adp = /\bADP\b/i.test(desc);
     const links = rails.get(t.id) ?? [];
     const lines = entries.get(links[0]) ?? [];
@@ -170,8 +171,20 @@ export function payrollCheck(input: FinanceInput, period: string, history: Payro
         lines.filter((l) => payrollRole(l.account_name) === role).map((l) => l.debit_cents - l.credit_cents),
       ) === t.amount_cents;
     let kind: PayrollKey | null = null;
-    if (/\bADP\s+TAX\b/i.test(desc)) kind = matches("taxDue") ? "taxesPaid" : null;
-    else if (/\bADP\s+PAYROLL FEES\b/i.test(desc)) kind = matches("fees") ? "fees" : null;
+    if (isAdpTaxFunding(desc)) {
+      const clearance =
+        lines.length === 2 &&
+        lines[0].source_type === "bank_transaction" &&
+        lines[0].source_transaction_id === t.id &&
+        lines[0].date === t.transaction_date &&
+        lines.some(
+          (l) =>
+            l.account_name === "Payroll Taxes" &&
+            l.account_type === "Other Current Liabilities" &&
+            l.debit_cents === t.amount_cents,
+        );
+      if (matches("taxDue") && (t.transaction_date < "2027-01-01" || clearance)) kind = "taxesPaid";
+    } else if (/\bADP\s+PAYROLL FEES\b/i.test(desc)) kind = matches("fees") ? "fees" : null;
     else if (/\bADP\s+EEPAY\b/i.test(desc))
       kind = matches("netDue") ? "directPaid" : matches("premium") ? "comp" : null;
     else if (!adp && /\bINTUIT\b/i.test(desc) && matches("netDue")) kind = "directPaid";

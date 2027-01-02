@@ -52,24 +52,59 @@ grant execute on function public.finance_payroll_review(uuid,uuid,bigint,text,js
 -- Validate the final journal at commit, including a later recategorization.
 create function public.finance_tax_funding_guard() returns trigger language plpgsql
 security invoker set search_path='' as $$
-declare j uuid; due bigint; settled bigint;
+declare
+ tenant constant uuid:='4410400a-84eb-4984-a7f9-68661bdb5213';
+ previous jsonb:=to_jsonb(old);
+ current_row jsonb:=to_jsonb(new);
+ parent_key text:=case when tg_table_name='accounting_journal_entries' then 'id' else 'journal_entry_id' end;
+ j uuid;
+ movement record;
+ valid boolean;
 begin
- if coalesce(new.practice_id,old.practice_id)<>'4410400a-84eb-4984-a7f9-68661bdb5213' then return null; end if;
- j:=coalesce(new.journal_entry_id,old.journal_entry_id);
- select sum(t.amount_cents) into due from public.accounting_transaction_links x
- join public.accounting_journal_entries e on e.id=x.journal_entry_id and e.status='posted'
- join public.financial_transactions t on t.id=x.financial_transaction_id and t.practice_id=e.practice_id
- where x.journal_entry_id=j and t.amount_cents>0 and t.transaction_date>=date '2027-01-01'
-   and concat_ws(' ',t.name,t.original_description) ~* '\mADP[[:space:]]+TAX\M';
- if due is null then return null; end if;
- select sum(l.debit_cents-l.credit_cents) filter(where b.name='Payroll Taxes' and b.account_type='Other Current Liabilities')
-   into settled from public.accounting_journal_lines l join public.bookkeeping_accounts b on b.id=l.bookkeeping_account_id
-   where l.journal_entry_id=j;
- if due is distinct from settled then raise exception using errcode='P7003',message='ADP tax funding must settle payroll taxes payable'; end if;
+ if (current_row->>'practice_id')::uuid is distinct from tenant and
+    (previous->>'practice_id')::uuid is distinct from tenant then return null; end if;
+ -- Check both parents after a move. A voided or replaced journal no longer posts.
+ for j in select distinct id from (values ((current_row->>parent_key)::uuid),
+    ((previous->>parent_key)::uuid)) as parents(id) where id is not null
+ loop
+  -- Remember a removed association so stripping both references cannot disguise an expense.
+  for movement in
+   select t.id,t.amount_cents,t.account_id,t.currency_code,t.pending,t.is_removed,t.transaction_date,
+          e.entry_date,e.source_type,e.source_transaction_id
+   from public.accounting_journal_entries e
+   cross join lateral (
+     select e.source_transaction_id as id
+     union select x.financial_transaction_id from public.accounting_transaction_links x where x.journal_entry_id=e.id
+     union select coalesce(previous->>'source_transaction_id',previous->>'financial_transaction_id')::uuid
+           where (previous->>parent_key)::uuid=e.id
+   ) sources
+   join public.financial_transactions t on t.id=sources.id and t.practice_id=e.practice_id
+   where e.id=j and e.status='posted' and e.practice_id=tenant and t.amount_cents>0
+     and t.transaction_date>=date '2027-01-01'
+     and concat_ws(' ',t.name,t.original_description,to_jsonb(t)->>'merchant_name',to_jsonb(t)->>'counterparty_name')
+       ~* '\mADP[[:space:]]+(PAYROLL[[:space:]]+)?TAX(ES)?\M'
+  loop
+   select count(*)=2
+     and count(*) filter(where l.financial_account_id=movement.account_id and l.credit_cents=movement.amount_cents)=1
+     and count(*) filter(where b.name='Payroll Taxes' and b.account_type='Other Current Liabilities'
+                        and l.debit_cents=movement.amount_cents)=1
+   into valid from public.accounting_journal_lines l
+   left join public.bookkeeping_accounts b on b.id=l.bookkeeping_account_id and b.practice_id=tenant
+   where l.journal_entry_id=j and l.practice_id=tenant;
+   if not valid or movement.pending is not false or movement.is_removed is not false
+      or movement.currency_code is distinct from 'USD' or movement.entry_date<>movement.transaction_date
+      or movement.source_type<>'bank_transaction' or movement.source_transaction_id is distinct from movement.id
+      or not (select count(*)=1 and bool_and(x.financial_transaction_id=movement.id and x.practice_id=tenant)
+              from public.accounting_transaction_links x where x.journal_entry_id=j)
+   then raise exception using errcode='P7003',message='ADP tax funding must settle payroll taxes payable against the matching withdrawal'; end if;
+  end loop;
+ end loop;
  return null;
 end $$;
 revoke all on function public.finance_tax_funding_guard() from public,anon,authenticated;
+create constraint trigger tax_funding_entry after insert or update on public.accounting_journal_entries
+ deferrable initially deferred for each row execute function public.finance_tax_funding_guard();
 create constraint trigger tax_funding_line after insert or update or delete on public.accounting_journal_lines
  deferrable initially deferred for each row execute function public.finance_tax_funding_guard();
-create constraint trigger tax_funding_link after insert or update on public.accounting_transaction_links
+create constraint trigger tax_funding_link after insert or update or delete on public.accounting_transaction_links
  deferrable initially deferred for each row execute function public.finance_tax_funding_guard();

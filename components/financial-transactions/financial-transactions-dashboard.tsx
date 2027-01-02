@@ -57,10 +57,12 @@ export function FinancialTransactionsDashboard({
   initialData: sourceData,
   isHousehold = false,
   previewMode = false,
+  closing,
 }: {
   initialData: FinancialTransactionDashboardData;
   isHousehold?: boolean;
   previewMode?: boolean;
+  closing?: { close: string; transaction?: string; locked: boolean };
 }) {
   const router = useRouter();
   const initialData = useMemo(() => isHousehold ? { ...sourceData, bookkeepingAccounts: sourceData.bookkeepingAccounts.map(account => ({ ...account, accountNumber: null, name: householdCategoryName(account) })) } : sourceData, [sourceData, isHousehold]);
@@ -71,15 +73,17 @@ export function FinancialTransactionsDashboard({
     [initialData.accounts],
   );
   const availableMonths = useMemo(() => {
+    if (closing) return [closing.close];
     const months = new Set(transactions.map((transaction) => transaction.transaction_date.slice(0, 7)));
     return [...months].sort().reverse();
-  }, [transactions]);
+  }, [transactions, closing]);
   const [month, setMonth] = useState(() => availableMonths[0] ?? currentMonthKey());
   const accountStats = useMemo(
     () => initialData.accounts.map((account) => buildAccountStats(account, transactions, month)),
     [initialData.accounts, month, transactions],
   );
   const [accountId, setAccountId] = useState(() => {
+    if (closing) return initialData.transactions.find(t => t.id === closing.transaction)?.account_id ?? "all";
     const pendingByAccount = new Map<string, number>();
     for (const transaction of initialData.transactions) {
       if (needsBookkeepingReview(transaction) && transaction.account_id) {
@@ -88,15 +92,18 @@ export function FinancialTransactionsDashboard({
     }
     return [...pendingByAccount.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? initialData.accounts[0]?.id ?? "all";
   });
-  const [status, setStatus] = useState<StatusFilter>("pending");
+  const [status, setStatus] = useState<StatusFilter>(closing ? "all" : "pending");
   const [query, setQuery] = useState("");
   const [bookkeepingAccountFilterId, setBookkeepingAccountFilterId] = useState("all");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(closing?.transaction ?? null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(() => new Set());
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [note, setNote] = useState("");
-  const [mobileDetails, setMobileDetails] = useState(false);
-  const [mobileActivity, setMobileActivity] = useState(false);
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (closing?.transaction) document.getElementById("bank-row-"+closing.transaction)?.scrollIntoView({block:"nearest"});
+  }, [closing?.transaction]);
+  const [mobileDetails, setMobileDetails] = useState(!!closing);
+  const [mobileActivity, setMobileActivity] = useState(!!closing && !closing.transaction);
   const [reviewModes, setReviewModes] = useState<Record<string, ReviewMode>>({});
   const [transferKinds, setTransferKinds] = useState<Record<string, TransferKind>>({});
   const [transferAccountIds, setTransferAccountIds] = useState<Record<string, string>>({});
@@ -156,6 +163,7 @@ export function FinancialTransactionsDashboard({
     : filtered[0]?.id ?? null;
   const selectedIndex = filtered.findIndex((transaction) => transaction.id === resolvedSelectedId);
   const selected = selectedIndex >= 0 ? filtered[selectedIndex] : null;
+  const note = selected ? noteDrafts[selected.id] ?? selected.review_note ?? "" : "";
   const selectedAccount = selected?.account_id ? accountById.get(selected.account_id) : null;
   const selectedReviewMode = selected
     ? reviewModes[selected.id] ?? inferReviewMode(selected)
@@ -232,7 +240,7 @@ export function FinancialTransactionsDashboard({
   const summaryValueCents = activeAccount && isLiabilityAccount(activeAccount)
     ? activeMovement.outflowCents - activeMovement.inflowCents
     : activeMovement.netCents;
-  const disabled = isPending || busyId !== null;
+  const disabled = isPending || busyId !== null || !!closing?.locked;
   const groupedTransactions = useMemo(() => groupTransactionsByWeek(filtered), [filtered]);
   const filteredTotalCents = filtered.reduce((total, transaction) => total + transaction.amount_cents, 0);
   const filteredBookkeepingAccount = initialData.bookkeepingAccounts.find(
@@ -285,7 +293,8 @@ export function FinancialTransactionsDashboard({
     startTransition(() => router.refresh());
   }
 
-  const review = useCallback(async (transaction: FinancialTransaction, excluded = false, reviewNote = note) => {
+  const review = useCallback(async (transaction: FinancialTransaction, excluded = false) => {
+    const reviewNote = noteDrafts[transaction.id] ?? transaction.review_note ?? "";
     if (transaction.pending && !excluded) return false;
     const bookkeepingAccountId = bookkeepingAccountIds[transaction.id] || null;
     if (!excluded && !bookkeepingAccountId) {
@@ -306,7 +315,6 @@ export function FinancialTransactionsDashboard({
 
     if (previewMode) {
       applyLocalReview();
-      setNote("");
       toast.success(excluded ? "Sample transaction excluded" : "Sample transaction reviewed");
       setMobileDetails(false);
       return true;
@@ -322,12 +330,11 @@ export function FinancialTransactionsDashboard({
     setBusyId(null);
     if (result.error) { toast.error(result.error); return false; }
     applyLocalReview();
-    setNote("");
     toast.success(excluded ? "Transaction excluded" : "Transaction reviewed");
     startTransition(() => router.refresh());
     setMobileDetails(false);
     return true;
-  }, [bookkeepingAccountIds, note, previewMode, router]);
+  }, [bookkeepingAccountIds, noteDrafts, previewMode, router]);
 
   const confirmTransfer = useCallback(async (transaction: FinancialTransaction) => {
     if (transaction.pending) return;
@@ -362,7 +369,6 @@ export function FinancialTransactionsDashboard({
 
     if (previewMode) {
       applyLocalReview();
-      setNote("");
       toast.success(matchedTransaction ? "Transfer pair matched" : "Transfer confirmed");
       return;
     }
@@ -378,7 +384,6 @@ export function FinancialTransactionsDashboard({
     setBusyId(null);
     if (result.error) return toast.error(result.error);
     applyLocalReview();
-    setNote("");
     toast.success(matchedTransaction ? "Transfer pair matched and posted" : "Transfer posted");
     startTransition(() => router.refresh());
   }, [accountById, note, previewMode, router, transactions, transferAccountIds, transferKinds]);
@@ -431,7 +436,7 @@ export function FinancialTransactionsDashboard({
     });
     setBusyId(null);
     if (result.error) return toast.error(result.error);
-    applyLocalReview(); setNote(""); toast.success(transaction.amount_cents < 0
+    applyLocalReview(); toast.success(transaction.amount_cents < 0
       ? "Loan draw posted"
       : useScheduled ? `Loan payment allocated across ${allocations.length} loans` : "Loan payment posted");
     startTransition(() => router.refresh());
@@ -569,11 +574,11 @@ export function FinancialTransactionsDashboard({
           accountLabel={t => { const account = t.account_id ? accountById.get(t.account_id) : null; return account ? `${account.institutionName} · ${accountDisplayName(account)}${accountMaskText(account)}` : "Account unavailable"; }}
           requiresDetails={t => (reviewModes[t.id] ?? inferReviewMode(t)) !== "category"}
           onCategory={(id, value) => setBookkeepingAccountIds(current => ({...current, [id]: value}))}
-          onApprove={async t => { try { return await review(t, false, ""); } finally { setBusyId(null); } }}
-          onDetails={t => { setMobileActivity(false); setNote(""); setStatus("pending"); setAccountId("all"); setQuery(""); setBookkeepingAccountFilterId("all"); setSelectedId(t.id); setMobileDetails(true); }}
+          onApprove={async t => { try { return await review(t); } finally { setBusyId(null); } }}
+          onDetails={t => { setMobileActivity(false); setStatus(closing ? "all" : "pending"); setAccountId("all"); setQuery(""); setBookkeepingAccountFilterId("all"); setSelectedId(t.id); setMobileDetails(true); }}
         />
       </div>
-      {mobileDetails && <Button className="md:hidden" variant="outline" onClick={() => setMobileDetails(false)} disabled={disabled}><ArrowLeft/>Back to cards</Button>}
+      {mobileDetails && <Button className="md:hidden" variant="outline" onClick={() => setMobileDetails(false)} disabled={isPending || busyId !== null}><ArrowLeft/>Back to cards</Button>}
       <div className={cn("min-h-[680px] overflow-hidden rounded-md border bg-background md:block lg:grid lg:grid-cols-[190px_minmax(0,1fr)_280px]", !mobileDetails && "hidden")}>
         <aside className="hidden border-b md:block lg:border-b-0 lg:border-r" aria-label="Bookkeeping accounts">
           <AccountRailItem
@@ -734,7 +739,7 @@ export function FinancialTransactionsDashboard({
                     account={transaction.account_id ? accountById.get(transaction.account_id) : undefined}
                     bookkeepingAccountId={bookkeepingAccountIds[transaction.id]}
                     bookkeepingAccounts={initialData.bookkeepingAccounts}
-                    onSelect={() => { setSelectedId(transaction.id); setNote(transaction.review_note ?? ""); }}
+                    onSelect={() => setSelectedId(transaction.id)}
                     onCheck={() => setCheckedIds((current) => {
                       const next = new Set(current);
                       if (next.has(transaction.id)) next.delete(transaction.id);
@@ -895,8 +900,8 @@ export function FinancialTransactionsDashboard({
                     ) : selectedLoan && <div className="rounded-md border border-amber-200 bg-amber-50/70 p-3 text-xs"><div className="flex justify-between gap-3"><span className="font-medium text-amber-950">Current loan balance</span><span className="font-semibold tabular-nums text-amber-950">{formatCurrency(selectedLoan.currentBalanceCents)}</span></div>{selectedLoan.scheduledPaymentCents && <p className="mt-1 text-muted-foreground">Expected payment {formatCurrency(selectedLoan.scheduledPaymentCents)} · {selectedLoan.paymentFrequency}</p>}</div>}
                     {selected.amount_cents < 0 ? <p className="text-xs text-muted-foreground">This inflow increases the loan balance by {formatCurrency(selectedValueCents)}. It does not count as income.</p> : <>
                       {paymentSuggestion?.basis === "daily" && <p className="text-xs">Provisional daily interest since {selectedLoan?.dailyPlan?.asOf}. Verify lender dates and any intervening payments.</p>}
-                      {paymentSuggestion?.basis === "early_schedule" && <div className="rounded-md border border-sky-200 bg-sky-50 p-3 text-xs text-sky-950"><p className="font-medium">Estimated from the {formatFullDate(paymentSuggestion.dueDate!)} installment</p><p className="mt-1 text-sky-800">This payment arrived early. Review the lender's posted allocation before approving.</p></div>}
-                      {paymentSuggestion?.basis === "unavailable" && selectedLoan && <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">No reliable principal and interest split was found. Enter the lender's posted allocation to continue.</div>}
+                      {paymentSuggestion?.basis === "early_schedule" && <div className="rounded-md border border-sky-200 bg-sky-50 p-3 text-xs text-sky-950"><p className="font-medium">Estimated from the {formatFullDate(paymentSuggestion.dueDate!)} installment</p><p className="mt-1 text-sky-800">This payment arrived early. Review the lender&apos;s posted allocation before approving.</p></div>}
+                      {paymentSuggestion?.basis === "unavailable" && selectedLoan && <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">No reliable principal and interest split was found. Enter the lender&apos;s posted allocation to continue.</div>}
                       {!usesScheduledLoanGroup && <div className="grid grid-cols-3 gap-2">
                         <AmountField label="Principal" value={principalAmounts[selected.id] ?? dollarsFromCents(suggestedSplit.principal)} onChange={(value) => setPrincipalAmounts((current) => ({ ...current, [selected.id]: value }))} />
                         <AmountField label="Interest" value={interestAmounts[selected.id] ?? dollarsFromCents(suggestedSplit.interest)} onChange={(value) => setInterestAmounts((current) => ({ ...current, [selected.id]: value }))} />
@@ -921,7 +926,10 @@ export function FinancialTransactionsDashboard({
                 )}
 
                 <InspectorField label="Memo (optional)">
-                  <Textarea className="min-h-16 resize-none" maxLength={1000} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Add a memo…" />
+                  <Textarea className="min-h-16 resize-none" maxLength={1000} disabled={disabled} value={note} onChange={(event) => {
+                    const value = event.target.value;
+                    setNoteDrafts(current => ({ ...current, [selected.id]: value }));
+                  }} placeholder="Add a memo…" />
                   <p className="mt-1 text-right text-[11px] text-muted-foreground">{note.length}/1000</p>
                 </InspectorField>
 
@@ -974,7 +982,7 @@ function TransactionRow({ transaction, account, selected, checked, checkDisabled
       onChange={onCheck}
       className="h-4 w-4 rounded border-border accent-emerald-700"
     />
-    <button type="button" onClick={onSelect} className="col-span-4 grid min-w-0 grid-cols-[48px_minmax(100px,1fr)_80px_16px] items-center py-3 text-left md:col-span-5 md:grid-cols-[48px_minmax(110px,1.2fr)_minmax(90px,1fr)_80px_16px]">
+    <button type="button" id={"bank-row-"+transaction.id} onClick={onSelect} className="col-span-4 grid min-w-0 grid-cols-[48px_minmax(100px,1fr)_80px_16px] items-center py-3 text-left md:col-span-5 md:grid-cols-[48px_minmax(110px,1.2fr)_minmax(90px,1fr)_80px_16px]">
       <span className="text-muted-foreground">{formatDateOnly(transaction.transaction_date)}</span>
       <span className="min-w-0 pr-3"><span className="block truncate font-medium">{transactionDisplayName(transaction)}</span><span className="mt-0.5 block truncate text-[11px] text-muted-foreground">{account ? `${account.institutionName} · ${accountDisplayName(account)}${accountMaskText(account)}` : "Account unavailable"}</span>{transaction.pending && <span className="mt-1 block text-[11px] text-muted-foreground">Waiting for bank to settle</span>}</span>
       <span className="hidden min-w-0 pr-3 md:block"><span className="block truncate text-muted-foreground">{transaction.original_description ?? formatPlaidCategory(transaction.plaid_category_detailed) ?? "Bank activity"}</span>{accountName && <span className="mt-0.5 block truncate text-[11px] text-emerald-700">{accountName}</span>}</span>

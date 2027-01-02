@@ -98,7 +98,7 @@ export function LenderSection({ data, revision }: { data: LoanCheck; revision: n
   const open = data.groups.filter((r) => r.issues.length);
   const other = data.groups.filter((r) => !r.issues.length);
   return (
-    <section className="space-y-2 border-t pt-4" id="lenders">
+    <section className="scroll-mt-24 space-y-2 border-t pt-4" id="lenders">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold">Loan exceptions ({open.length})</h3>
         <Link href="/admin/financial/loans" className="underline">

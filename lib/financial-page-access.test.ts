@@ -29,17 +29,32 @@ for (const page of pages) {
   });
 }
 
+for (const role of ["admin", "staff"]) {
+  test("a household " + role + " cannot open a practice close review", async () => {
+    const calls: string[] = [];
+    const render = loadPage("financial-transactions", role, true, calls);
+    await assert.rejects(() => render({searchParams: Promise.resolve({ close:"2026-12" })}), /practice only/);
+    assert.deepEqual(calls, ["guard:financial", "practice guard"]);
+  });
+}
+
 function loadPage(page: string, role: string, allowed: boolean, calls: string[]) {
   const source = readFileSync(new URL(`../app/(app)/admin/${page}/page.tsx`, import.meta.url), "utf8");
   const code = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
-  const exports: { default?: () => Promise<unknown> } = {};
+  const exports: { default?: (props?: { searchParams: Promise<{close:string}> }) => Promise<unknown> } = {};
   runInNewContext(code, {
     exports,
     require(id: string) {
       if (id === "next/navigation") return { redirect: () => { throw new Error("redirected"); } };
       if (id === "@/actions/auth") return { getProfile: async () => ({ role }) };
+      if (id === "@/lib/finance-admin") return {
+        requireFinanceAdmin: async () => {
+          calls.push("practice guard");
+          throw new Error("practice only");
+        },
+      };
       if (id === "@/actions/member-module-access") return {
         requireMemberModulePage: async (key: string) => {
           calls.push(`guard:${key}`);

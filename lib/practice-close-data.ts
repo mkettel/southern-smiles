@@ -8,6 +8,7 @@ import { practiceClose, readingSchema, resolutionSchema, type Control } from "./
 import { boundaries } from "./monthly-close";
 import { closeTasks } from "./loan-close";
 import { fingerprint } from "./finance-integrity";
+import { payrollCheck, payrollSchema } from "./finance-payroll";
 
 const review = z.object({
   task: z.string(),
@@ -37,36 +38,38 @@ const owner = z.object({
 });
 async function closingRecords(db: AdminDb, period: string) {
   const dates = boundaries(period);
-  const [input, resolutions, connections, accounts, refs, bounds, signatures] = await Promise.all([
-    practiceLedger(db),
-    practiceRows(db, "accounting_close_resolutions", "*", resolutionSchema),
-    practiceRows(
-      db,
-      "financial_connections",
-      "id,status,transactions_status,transactions_last_synced_at",
-      status,
-    ),
-    practiceRows(db, "financial_accounts", "id,connection_id,is_active,included_in_bookkeeping", owner),
-    db
-      .from("loan_close_reviews")
-      .select("period,task,checked_at,checked_by,evidence", { count: "exact" })
-      .eq("practice_id", OWNER_BANK_PRACTICE)
-      .eq("period", period)
-      .order("task"),
-    db
-      .from("financial_balance_snapshots")
-      .select("account_id,synced_at,balance_cents", { count: "exact" })
-      .eq("practice_id", OWNER_BANK_PRACTICE)
-      .gte("synced_at", dates.opening + "T19:00:00Z")
-      .lte("synced_at", dates.follow + "T19:00:00Z")
-      .order("id"),
-    db
-      .from("financial_close_versions")
-      .select("period,fingerprint,signed_at,notes,signed_by", { count: "exact" })
-      .eq("practice_id", OWNER_BANK_PRACTICE)
-      .eq("period", period)
-      .order("signed_at", { ascending: false }),
-  ]);
+  const [input, resolutions, connections, accounts, refs, bounds, signatures, payrollHistory] =
+    await Promise.all([
+      practiceLedger(db),
+      practiceRows(db, "accounting_close_resolutions", "*", resolutionSchema),
+      practiceRows(
+        db,
+        "financial_connections",
+        "id,status,transactions_status,transactions_last_synced_at",
+        status,
+      ),
+      practiceRows(db, "financial_accounts", "id,connection_id,is_active,included_in_bookkeeping", owner),
+      db
+        .from("loan_close_reviews")
+        .select("period,task,checked_at,checked_by,evidence", { count: "exact" })
+        .eq("practice_id", OWNER_BANK_PRACTICE)
+        .eq("period", period)
+        .order("task"),
+      db
+        .from("financial_balance_snapshots")
+        .select("account_id,synced_at,balance_cents", { count: "exact" })
+        .eq("practice_id", OWNER_BANK_PRACTICE)
+        .gte("synced_at", dates.opening + "T19:00:00Z")
+        .lte("synced_at", dates.follow + "T19:00:00Z")
+        .order("id"),
+      db
+        .from("financial_close_versions")
+        .select("period,fingerprint,signed_at,notes,signed_by", { count: "exact" })
+        .eq("practice_id", OWNER_BANK_PRACTICE)
+        .eq("period", period)
+        .order("signed_at", { ascending: false }),
+      practiceRows(db, "accounting_payroll_runs", "*", payrollSchema),
+    ]);
   for (const r of [refs, bounds, signatures])
     if (r.error || r.count !== r.data?.length) throw Error("Incomplete close evidence");
   const reviews = review.array().parse(refs.data);
@@ -101,26 +104,11 @@ async function closingRecords(db: AdminDb, period: string) {
       evidence: fingerprint(r ?? null),
     });
   }
-  // Do not represent a pasted report or an empty import as confirmed liability evidence.
-  if (
-    input.transactions.some(
-      (t) =>
-        t.transaction_date.startsWith(period + "-") &&
-        /\bADP\b/i.test(t.name) &&
-        !t.is_removed &&
-        input.accounts.some((a) => a.included_in_bookkeeping && a.id === t.account_id),
-    )
-  )
-    controls.push({
-      key: "payroll",
-      title: "Payroll funding",
-      status: "open",
-      detail: "Payroll liability and bank verification required",
-      evidence: "",
-    });
+  const payroll = payrollCheck(input, period, payrollHistory);
+  controls.push(payroll.control);
   const result = practiceClose(period, input, { readings, resolutions, controls });
   const closed = result.ready && versions[0]?.fingerprint === result.fingerprint;
-  return { result, reviews, versions, closed };
+  return { result, reviews, versions, closed, payroll };
 }
 export const loadPracticeClose = cache(async (period: string) => {
   const { supabase } = await requireFinanceAdmin();

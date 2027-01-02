@@ -8,6 +8,7 @@ import { loadPracticeClose } from "@/lib/practice-close-data";
 import { money, stamp, action, field } from "@/lib/finance-display";
 import { boundaries } from "@/lib/monthly-close";
 import { EvidenceForm } from "./evidence-form";
+import { PayrollSection } from "./payroll";
 type Context = { period: string; revision: number; version: string };
 
 function AccountRow({ a, context, closed }: { a: BankProof; context: Context; closed: boolean }) {
@@ -279,13 +280,14 @@ export async function PracticeClosePage({ selected }: { selected?: string }) {
             View ledger checks
           </Link>
           {r.controls
-            .filter((c) => !["bank", "splits", "quarter", "year"].includes(c.key))
+            .filter((c) => !["bank", "splits", "quarter", "year", "payroll"].includes(c.key))
             .map((c) => (
               <p key={c.key} className="break-words">
                 <strong>{c.title}</strong> · {c.detail}
               </p>
             ))}
         </div>
+        <PayrollSection pay={data.payroll} revision={revision} closed={closed} />
         <CloseReview key={period} fixedPeriod={period} reviews={reviews} />
         <section className="space-y-3 border-t pt-5">
           <h3 className="font-semibold">Close history</h3>

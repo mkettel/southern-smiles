@@ -104,9 +104,14 @@ export async function restore(source: Source, inspect?: (db: PGlite) => Promise<
     const restored: Source["data"] = {};
     for (const name of tables) {
       phase = "readback: " + name;
-      const { rows } = await db.query<{ body: string }>(
-        `SELECT convert_from(payload,'UTF8') AS body FROM (${payloadSql(name)}) data`,
-      );
+      // Verify already-redacted historical rows byte-for-byte. Running a new
+      // capture projection here could silently hide an altered status or
+      // make an older, valid archive impossible to restore.
+      const query =
+        name === "financial_connections"
+          ? "select coalesce(jsonb_agg(to_jsonb(t) order by t.id),'[]')::text as body from public.financial_connections t"
+          : `SELECT convert_from(payload,'UTF8') AS body FROM (${payloadSql(name)}) data`;
+      const { rows } = await db.query<{ body: string }>(query);
       restored[name] = rows[0].body;
       if (sha(restored[name]) !== sha(source.data[name])) throw Error("Round trip mismatch");
     }

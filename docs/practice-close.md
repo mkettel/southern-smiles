@@ -57,6 +57,10 @@ Apply the full reviewed migration set, including bank line evidence, before the
 dependent application. New practice signatures use the private transaction and public scoped
 RPC. The practice action verifies the authenticated owner and recomputes all evidence.
 The browser cannot supply totals, a ledger patch or a substitute signature.
+If a sync completes or a connection loses readiness during review, refresh
+and check the exceptions again. An in-flight sign-off must use the same
+evidence revision. Only connection ID, status, transaction readiness and the
+last transaction sync time enter connection history, never provider secrets.
 Other practices keep their existing workflow. Households have no Monthly close tab.
 Never mark a month ready on missing migrations. The follow-up payroll/loan controls
 are required for payroll periods. During rollout any ADP period without those

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { DatabaseBackup, Plus, ListChecks, BookOpenCheck } from "lucide-react";
+import { DatabaseBackup, Plus, ListChecks, BookOpenCheck, Files } from "lucide-react";
 import { financeAdmin, readRecovery } from "@/lib/finance-admin";
 import { getWorkspaceAccess } from "@/actions/workspace-access";
 import { cn } from "@/lib/utils";
@@ -52,7 +52,7 @@ export async function FinancialWorkspaceShell({
   active,
   children,
 }: {
-  active: FinancialWorkspaceTab | "recovery" | "integrity" | "adjustments";
+  active: FinancialWorkspaceTab | "recovery" | "integrity" | "adjustments" | "accountant";
   children: React.ReactNode;
 }) {
   const access = await getWorkspaceAccess();
@@ -72,6 +72,10 @@ export async function FinancialWorkspaceShell({
           <h1 className="px-1 text-2xl font-semibold">{isHousehold ? "Finances" : "Financial"}</h1>
           {admin && (
             <nav aria-label="Accounting controls" className="flex flex-wrap items-center gap-4 text-sm">
+            <Link href="/admin/financial/accountant" prefetch={false} aria-current={active === "accountant" ? "page" : undefined}
+              className="flex items-center gap-1.5 font-medium hover:underline">
+              <Files className="size-4" aria-hidden /> Accountant
+            </Link>
             <Link href="/admin/financial/adjustments" aria-current={active === "adjustments" ? "page" : undefined}
               className="flex items-center gap-1.5 font-medium hover:underline">
               <BookOpenCheck className="size-4" aria-hidden /> Adjustments

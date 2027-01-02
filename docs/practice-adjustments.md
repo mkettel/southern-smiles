@@ -15,6 +15,10 @@ preview from the ledger; it never accepts statement figures from the browser.
    recovery. PDFs are attachments, never rendered as trusted Web content. Keep the
    source document independently. Validate the contents before approval.
 3. Save a draft. Compare period income, balance sheet and account-level changes.
+   For a full calendar year, check the following January 1 opening column as
+   well. It shows the impact before new-year transactions, with income and
+   expense accounts reset to zero and earnings carried once in equity. It
+   projects the saved statement version, not a new January transaction.
    Approve with a review note. Posting is a separate affirmative confirmation.
    A changed preview needs fresh approval. The same practice admin can complete both
    steps; this is not mandatory dual control. Dismiss and replace incorrect drafts.

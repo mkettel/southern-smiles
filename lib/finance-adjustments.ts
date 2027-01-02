@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import {
+  accountClass,
   effectiveLedger,
   statements,
   sumCents,
@@ -195,3 +196,35 @@ export const snapshotSchema = z.object({
   fingerprint: z.string(),
 });
 export type AdjustmentSnapshot = z.infer<typeof snapshotSchema>;
+
+// Derive the next opening from the saved version, never today's ledger. This
+// is a reporting roll-forward, not a second journal or a change to the signature.
+export function adjustmentOpening({ before, after }: Pick<AdjustmentSnapshot, "before" | "after">) {
+  const year = before.through.slice(0, 4);
+  if (
+    before.through !== year + "-12-31" ||
+    before.from !== year + "-01-01" ||
+    before.from !== after.from ||
+    before.through !== after.through
+  )
+    return null;
+  function opening(v: AdjustmentSnapshot["after"]) {
+    const b = v.balance;
+    const earnings = sumCents([b.carriedEarnings, b.currentEarnings]);
+    const accounts = new Map(
+      v.trial.map((a) => {
+        const kind = accountClass(a.account_type);
+        return [a.account_key, kind === "income" || kind === "expense" ? 0 : a.closing_net_cents] as const;
+      }),
+    );
+    if (
+      accounts.size !== v.trial.length ||
+      sumCents([...accounts.values(), -earnings]) !== 0 ||
+      sumCents([b.postedEquity, earnings, -b.equity]) !== 0 ||
+      v.profit.net !== b.currentEarnings
+    )
+      throw Error("Opening trial balance does not match the statement version.");
+    return { accounts, earnings, equity: b.equity, currentEarnings: 0 };
+  }
+  return { date: String(Number(year) + 1) + "-01-01", before: opening(before), after: opening(after) };
+}

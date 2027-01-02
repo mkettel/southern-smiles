@@ -8,6 +8,7 @@ import { loadPracticeLedger, practiceRows } from "@/lib/finance-data";
 import { cashFlowToday } from "@/lib/financial-cash-flow";
 import { categories } from "@/lib/adjustment-fields";
 import {
+  adjustmentOpening,
   previewAdjustment,
   savedAdjustment,
   snapshotSchema,
@@ -20,6 +21,7 @@ const path = "/admin/financial/adjustments";
 
 function Comparison({ version, archived }: { version: AdjustmentSnapshot; archived: boolean }) {
   const { before, after } = version;
+  const opening = adjustmentOpening(version);
   const old = new Map(before.trial.map((a) => [a.account_key, a.closing_net_cents]));
   const items: [string, number, number][] = [
     ["Revenue", before.profit.revenue, after.profit.revenue],
@@ -30,15 +32,30 @@ function Comparison({ version, archived }: { version: AdjustmentSnapshot; archiv
     ["Equity", before.balance.equity, after.balance.equity],
   ];
   const impacts = after.trial.filter((a) => (old.get(a.account_key) ?? 0) !== a.closing_net_cents);
+  const tableClass = "block w-full text-right tabular-nums @lg:table @lg:[&_td]:pl-3";
   function row(key: string, label: string, b: number, a: number) {
     return (
-      <tr className="border-t" key={key}>
-        <th scope="row" className="py-2 pr-4 text-left font-normal">
+      <tr className="block border-t py-2 @lg:table-row" key={key}>
+        <th
+          scope="row"
+          className="block break-words text-left font-medium @lg:table-cell @lg:py-2 @lg:pr-4 @lg:font-normal"
+        >
           {label}
         </th>
-        <td>{money(b)}</td>
-        <td>{money(a)}</td>
-        <td className="font-medium">{money(a - b)}</td>
+        {(
+          [
+            ["Before", b],
+            ["After", a],
+            ["Change", a - b],
+          ] as const
+        ).map(([name, value]) => (
+          <td key={name} className="flex flex-wrap justify-between gap-x-2 last:font-medium @lg:table-cell">
+            <span className="font-normal text-muted-foreground @lg:hidden" aria-hidden="true">
+              {name}
+            </span>
+            <span>{money(value)}</span>
+          </td>
+        ))}
       </tr>
     );
   }
@@ -48,9 +65,9 @@ function Comparison({ version, archived }: { version: AdjustmentSnapshot; archiv
       <p className="text-muted-foreground">
         {before.from} to {before.through} · As recorded
       </p>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[34rem] text-right tabular-nums [&_td]:pl-3">
-          <thead>
+      <div className="@container overflow-x-auto">
+        <table className={tableClass}>
+          <thead className="sr-only @lg:not-sr-only">
             <tr>
               <th className="py-2 text-left">Statements</th>
               <th>Before</th>
@@ -58,10 +75,12 @@ function Comparison({ version, archived }: { version: AdjustmentSnapshot; archiv
               <th>Change</th>
             </tr>
           </thead>
-          <tbody>{items.map(([label, b, a]) => row(label, label, b, a))}</tbody>
-          <tbody>
-            <tr>
-              <th className="pb-2 pt-4 text-left" colSpan={4}>
+          <tbody className="block @lg:table-row-group">
+            {items.map(([label, b, a]) => row(label, label, b, a))}
+          </tbody>
+          <tbody className="block @lg:table-row-group">
+            <tr className="block @lg:table-row">
+              <th className="block pb-2 pt-4 text-left @lg:table-cell" colSpan={4}>
                 Account impact · debit positive
               </th>
             </tr>
@@ -69,14 +88,44 @@ function Comparison({ version, archived }: { version: AdjustmentSnapshot; archiv
               row(a.account_key, a.account_name, old.get(a.account_key) ?? 0, a.closing_net_cents),
             )}
           </tbody>
+          {opening && (
+            <tbody className="block @lg:table-row-group">
+              <tr className="block @lg:table-row">
+                <th className="block pb-2 pt-4 text-left @lg:table-cell" colSpan={4}>
+                  Opening balances · {opening.date} · before January activity
+                </th>
+              </tr>
+              {row("carry", "Earnings carried forward", opening.before.earnings, opening.after.earnings)}
+              {row(
+                "new",
+                "New year net income",
+                opening.before.currentEarnings,
+                opening.after.currentEarnings,
+              )}
+              {row("equity", "Opening equity", opening.before.equity, opening.after.equity)}
+              <tr className="block @lg:table-row">
+                <th className="block pb-2 pt-4 text-left @lg:table-cell" colSpan={4}>
+                  Opening accounts · debit positive
+                </th>
+              </tr>
+              {impacts.map((a) =>
+                row(
+                  a.account_key,
+                  a.account_name,
+                  opening.before.accounts.get(a.account_key) ?? 0,
+                  opening.after.accounts.get(a.account_key) ?? 0,
+                ),
+              )}
+            </tbody>
+          )}
         </table>
       </div>
       {archived && (
         <details>
           <summary className="cursor-pointer">Full trial balance at posting</summary>
-          <div className="mt-2 overflow-x-auto">
-            <table className="w-full min-w-[30rem] text-right tabular-nums">
-              <thead>
+          <div className="mt-2 @container overflow-x-auto">
+            <table className={tableClass}>
+              <thead className="sr-only @lg:not-sr-only">
                 <tr>
                   <th className="text-left">Account</th>
                   <th>Before</th>
@@ -84,7 +133,7 @@ function Comparison({ version, archived }: { version: AdjustmentSnapshot; archiv
                   <th>Change</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="block @lg:table-row-group">
                 {after.trial.map((a) =>
                   row(a.account_key, a.account_name, old.get(a.account_key) ?? 0, a.closing_net_cents),
                 )}

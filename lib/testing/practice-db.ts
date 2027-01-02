@@ -4,7 +4,7 @@ import { OWNER_BANK_PRACTICE } from "../owner-bank-stats";
 
 export const migration = (name: string) =>
   readFileSync(new URL("../../supabase/migrations/" + name + ".sql", import.meta.url), "utf8");
-export const uid = (n: number) => "00000000-0000-0000-0000-" + String(n).padStart(12, "0");
+export const uid = (n: number) => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
 export const pid = OWNER_BANK_PRACTICE;
 export const owner = uid(2);
 

@@ -105,7 +105,9 @@ async function record() {
     archive_sha256: checksum,
     table_count: result?.tables ?? 0,
     row_count: result?.rows ?? 0,
-    documents: archive?.documents.length ?? 0,
+    documents:
+      (archive?.documents.length ?? 0) +
+      (archive?.source.manifest.find((t) => t.name === "accounting_adjustment_files")?.n ?? 0),
     missing_documents: archive?.missing.length ?? 0,
     elapsed_ms: Date.now() - started,
   });

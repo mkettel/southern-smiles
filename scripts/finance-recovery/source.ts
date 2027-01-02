@@ -151,7 +151,7 @@ function catalogQuery(names: string[]) {
     'grants',coalesce(to_jsonb(c.relacl::text[]),'[]')) order by c.relname)::text as catalog,
     (select coalesce(jsonb_agg(jsonb_build_object('definition',pg_get_functiondef(p.oid),
       'grants',p.proacl::text[]) order by p.oid),'[]')::text from pg_proc p
-      where p.pronamespace='public'::regnamespace and p.prokind in ('f','p')
+      where p.pronamespace in ('public'::regnamespace,to_regnamespace('finance_private')) and p.prokind in ('f','p')
       and (p.proname ~ '(finance_|period_is_protected|financial|accounting|bookkeeping|journal|loan|fundbox|owner_bank|supply|adjustment|payroll|balance|transfer|close_period|is_admin|get_practice_id|post_named_card_pairs)'
        or p.oid in (select tgfoid from pg_trigger where tgrelid in
         (select oid from pg_class where relnamespace='public'::regnamespace and relname in (${list})) and not tgisinternal))) as routines,
@@ -236,6 +236,10 @@ export function verifySource(s: Source) {
     }
   }
   if (s.manifest.find((d) => d.name === "practices")?.n !== 1) throw Error("Missing practice");
+  for (const file of JSON.parse(s.data.accounting_adjustment_files ?? "[]")) {
+    if (sha(Buffer.from(file.pdf_base64, "base64")) !== file.sha256)
+      throw Error("Adjustment evidence checksum mismatch");
+  }
   const accounts = new Set(JSON.parse(s.data.financial_accounts).map((a: { id: string }) => a.id));
   for (const row of JSON.parse(s.data.owner_bank_snapshots)) {
     if (
